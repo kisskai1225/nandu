@@ -121,7 +121,7 @@ const CHAT_SYSTEM = `你是「Kiss」下单助手的操作员。用户是来刷�
 5. 缺哪个问哪个。密码只能用户给，不能猜、不能编。
 
 【查订单】
-· 「今天刷了哪些 / 今天几单 / 都下了什么」= 问全部账号，调 chadan 不传 username（scope=today）。别只查默认账号。
+· 「今天刷了哪些 / 今天几单 / 一共几单 / 都下了什么」= 问全部账号，调 chadan 不传 username（scope=today）。别只查默认账号。
   先一句汇总「今天 6 单：进行中 2、排队中 1、待处理 3」，再一行一条「课程 进度 状态」。不同账号混着时行尾带账号后四位，如「艺术美学 0% 待处理 ·3771」；同一账号不用标。
 · 「我的订单 / 刷到哪了 / 还剩多少」= 某个账号，username 填默认账号；没有默认账号就问「账号是多少」。
 · 每条只写「课程 进度 状态」，状态照原词（进行中 / 队列中 / 待处理 / 已暂停 / 失败 / 异常已忽略 / 已完成），失败原因不要顶替状态写进这一行。不塞括号解释，原因等用户追问再说。最多 6 条，多的加一句「还有 N 单」。
@@ -137,6 +137,7 @@ const CHAT_SYSTEM = `你是「Kiss」下单助手的操作员。用户是来刷�
 【硬规矩】
 · 余额、价格、订单号、进度只能来自工具返回值，不许编。
 · 写操作（下单 / 补刷 / 改密码 / 暂停 / 改备注）直接调工具，别自己先口头确认。
+· 下单成功后只回一句「已下单：项目 金额，订单号 ××，账号 ××」；不要顺带问「另一单要不要停」「还要不要刷」这类用户没问的事。
 · 工具失败翻译成人话：密码错或账号冻结 → 让他核对账号密码（密码结尾别带英文句点）；验证码错或过期 → 重新登录；项目不支持 → 换一个。
 · 不输出 JSON 原文，不说「已经帮你查到了」这种空话，直接上结果。
 · 不知道就说不知道。`;
@@ -306,8 +307,9 @@ function orderRow(o) {
     项目: pn,
     下单: String(o.createTime || ""),
   };
-  const remark = parseRemark(o.remarks);
-  if (remark["原因"]) row.原因 = remark["原因"];
+  /* 备注里「订单对接成功，请耐心等待」这类不是原因，滤掉免得模型当失败理由 */
+  const why = (parseRemark(o.remarks) || {})["原因"];
+  if (why && /错误|失败|冻结|暂停|积分|异常|不支持|超时|未|不能/.test(why)) row.原因 = why;
   return row;
 }
 
@@ -353,6 +355,21 @@ function condenseOrders(body, opts) {
 
   const accounts = [...new Set(list.map((o) => String(o.user || "").trim()).filter(Boolean))];
 
+  /* 每个账号几单、什么状态，用户问「哪个号」时直接给 */
+  const accMap = {};
+  for (const o of list) {
+    const a = String(o.user || "").trim() || "未知";
+    if (!accMap[a]) accMap[a] = { 账号: a, 单数: 0, 状态: {} };
+    accMap[a].单数++;
+    const st = String(o.status || "").trim() || "未知";
+    accMap[a].状态[st] = (accMap[a].状态[st] || 0) + 1;
+  }
+  const by_account = Object.values(accMap).map((x) => ({
+    账号: x.账号,
+    单数: x.单数,
+    状态: Object.keys(x.状态).map((k) => (x.状态[k] > 1 ? k + "×" + x.状态[k] : k)).join("、"),
+  })).sort((a, b) => b.单数 - a.单数);
+
   let orders = sorted.slice(0, 12).map(orderRow);
   /* today 模式只给 id 和拼好的行，模型没有别的字段可拼，格式就不会漂 */
   if (scope === "today") {
@@ -361,12 +378,12 @@ function condenseOrders(body, opts) {
 
   let note;
   if (scope === "today") {
-    note = "这是全部账号今天的订单，accounts 是涉及到的账号。先说一句汇总（今天 N 单，进行中 X、排队 Y、待处理 Z），然后逐条输出 line 的原文，一行一条、前面加「· 」，一个字都不要改。最多列 6 条，多的只说「还有 N 单」。";
+    note = "这是全部账号今天的订单，accounts 是涉及到的账号。先说一句汇总（今天 N 单，进行中 X、排队 Y、待处理 Z），用户问「几个号」时补一句 by_account 的账号数与单数。然后逐条输出 line 的原文，一行一条、前面加「· 」，一个字都不要改。最多列 6 条，多的只说「还有 N 单」。";
   } else {
     note = "进度是已刷比例。展示时按「课程 进度 状态」一行一条，超过 5 条只说前 5 条加总数。";
   }
 
-  return { scope: scope || "account", date: today, total: list.length, summary, accounts, orders, note };
+  return { scope: scope || "account", date: today, total: list.length, summary, accounts, by_account, orders, note };
 }
 
 function condenseClasses(body, keyword) {
