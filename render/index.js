@@ -287,6 +287,12 @@ function bjToday() {
 /* 展示顺序：越需要处理的越靠前 */
 const STATUS_ORDER = ["进行中", "队列中", "待处理", "已暂停", "失败", "异常已忽略", "已完成"];
 
+/* 拼成「课程 进度 状态（账号后四位）」，让模型照抄，避免它自己换格式 */
+function orderLine(o) {
+  const acct = String(o.账号 || "").trim();
+  return `${o.课程} ${o.进度 || "0%"} ${o.状态}${acct ? "（" + acct.slice(-4) + "）" : ""}`;
+}
+
 /* 单条订单裁成模型能直接念的一行 */
 function orderRow(o) {
   const kn = String(o.kcname || "").trim();
@@ -323,9 +329,10 @@ function condenseOrders(body, opts) {
     const recent = arr.slice()
       .sort((a, b) => rk(a) - rk(b) || String(b.createTime || "").localeCompare(String(a.createTime || "")))
       .slice(0, 8).map(orderRow);
+    for (const o of recent) o.行 = orderLine(o);
     return {
       scope: "today", date: today, total: 0, recent,
-      note: "今天还没有下单。recent 是最近几单（多半是昨天深夜的）。直接说「今天还没下，最近这几单是昨天几点的」，别说成今天下的，也别追问。",
+      note: "今天还没有下单。recent 是最近几单（多半是昨天深夜的），每条带现成的行文本。直接说「今天还没下，最近这几单是昨天的」，然后照抄 recent[].行，别说成今天下的，也别追问。",
     };
   }
 
@@ -347,10 +354,11 @@ function condenseOrders(body, opts) {
   const accounts = [...new Set(list.map((o) => String(o.user || "").trim()).filter(Boolean))];
 
   const orders = sorted.slice(0, 12).map(orderRow);
+  if (scope === "today") for (const o of orders) o.行 = orderLine(o);
 
   let note;
   if (scope === "today") {
-    note = "这是全部账号今天的订单，accounts 是涉及到的账号。先说一句汇总（今天 N 单，进行中 X、排队 Y、待处理 Z），再一行一条「课程 进度 状态」；涉及多个账号时在行尾用括号带账号后四位，例如「艺术美学 0% 待处理（3771）」。最多列 6 条，多的只说「还有 N 单」。";
+    note = "这是全部账号今天的订单，accounts 是涉及到的账号。先说一句汇总（今天 N 单，进行中 X、排队 Y、待处理 Z），然后直接输出 orders[].行 的原文，一行一条、前面加「· 」，不要改写格式。最多列 6 条，多的只说「还有 N 单」。";
   } else {
     note = "进度是已刷比例。展示时按「课程 进度 状态」一行一条，超过 5 条只说前 5 条加总数。";
   }
