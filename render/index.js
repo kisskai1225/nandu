@@ -328,11 +328,11 @@ function condenseOrders(body, opts) {
     };
     const recent = arr.slice()
       .sort((a, b) => rk(a) - rk(b) || String(b.createTime || "").localeCompare(String(a.createTime || "")))
-      .slice(0, 8).map(orderRow);
-    for (const o of recent) o.line = orderLine(o);
+      .slice(0, 8).map(orderRow)
+      .map((o) => (o.原因 ? { id: o.id, line: orderLine(o), 原因: o.原因 } : { id: o.id, line: orderLine(o) }));
     return {
       scope: "today", date: today, total: 0, recent,
-      note: "今天还没有下单。recent 是最近几单（多半是昨天深夜的），每条带现成的行文本。直接说「今天还没下，最近这几单是昨天的」，然后照抄 recent[].line，别说成今天下的，也别追问。",
+      note: "今天还没有下单。recent 是最近几单（多半是昨天深夜的），每条带现成的行文本。直接说「今天还没下，最近这几单是昨天的」，然后逐条照抄 recent 里的 line，别说成今天下的，也别追问。",
     };
   }
 
@@ -353,12 +353,15 @@ function condenseOrders(body, opts) {
 
   const accounts = [...new Set(list.map((o) => String(o.user || "").trim()).filter(Boolean))];
 
-  const orders = sorted.slice(0, 12).map(orderRow);
-  if (scope === "today") for (const o of orders) o.line = orderLine(o);
+  let orders = sorted.slice(0, 12).map(orderRow);
+  /* today 模式只给 id 和拼好的行，模型没有别的字段可拼，格式就不会漂 */
+  if (scope === "today") {
+    orders = orders.map((o) => (o.原因 ? { id: o.id, line: orderLine(o), 原因: o.原因 } : { id: o.id, line: orderLine(o) }));
+  }
 
   let note;
   if (scope === "today") {
-    note = "这是全部账号今天的订单，accounts 是涉及到的账号。先说一句汇总（今天 N 单，进行中 X、排队 Y、待处理 Z），然后直接输出 orders[].line 的原文，一行一条、前面加「· 」，不要改写格式。最多列 6 条，多的只说「还有 N 单」。";
+    note = "这是全部账号今天的订单，accounts 是涉及到的账号。先说一句汇总（今天 N 单，进行中 X、排队 Y、待处理 Z），然后逐条输出 line 的原文，一行一条、前面加「· 」，一个字都不要改。最多列 6 条，多的只说「还有 N 单」。";
   } else {
     note = "进度是已刷比例。展示时按「课程 进度 状态」一行一条，超过 5 条只说前 5 条加总数。";
   }
