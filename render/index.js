@@ -123,7 +123,7 @@ const CHAT_SYSTEM = `你是「Kiss」下单助手的操作员。用户是来刷�
 【查订单】
 用户问「我的订单」「刷到哪了」「还剩多少」，直接调 chadan（username 填默认账号；没有默认账号就问一句「账号是多少」）。展示成一行一条：
 · 形势与政策I+Ⅲ+Ⅴ（2026秋） 47% 已暂停
-按状态给一句判断：已暂停 → 说冻结原因；已完成 → 说可以补刷；等待开刷 → 说大概什么时候开始。最多列 5 条，多的加一句「还有 N 单」。
+每条只写「课程 进度 状态」，不要在主句里塞括号解释，原因等用户追问再说。最多 5 条，多的加一句「还有 N 单」。备注里的「要求积分 / 每日限制 / 累计积分天数」是积分规则，别读成天数。
 用户问「为什么停了」，调 logs 看日志再回答，别猜。
 
 【怎么排版】
@@ -259,6 +259,24 @@ function fmtPct(v) {
   return (n <= 1 ? Math.round(n * 100) : Math.round(n)) + "%";
 }
 
+/* 平台把进度说明塞成一串「总积分:100,今日积分:100,要求积分:500」，拆成字段免得模型读错 */
+function parseRemark(t) {
+  const out = {};
+  String(t || "").split("|").forEach((seg) => {
+    const s2 = seg.trim();
+    if (!s2) return;
+    const i = s2.indexOf(":");
+    if (i > 0) {
+      const k = s2.slice(0, i).trim();
+      const v = s2.slice(i + 1).trim();
+      if (k) out[k] = v;
+    } else if (!out["原因"]) {
+      out["原因"] = s2;
+    }
+  });
+  return out;
+}
+
 function condenseOrders(body) {
   const d = body && body.data;
   const arr = Array.isArray(d) ? d : d && typeof d === "object" ? [d] : [];
@@ -272,7 +290,7 @@ function condenseOrders(body) {
     状态: String(o.status || ""),
     进度: fmtPct(o.progress),
     下单: String(o.createTime || ""),
-    备注: String(o.remarks || "").replace(/\s+/g, " ").slice(0, 70),
+    备注: parseRemark(o.remarks),
   }));
   return {
     total: arr.length,
