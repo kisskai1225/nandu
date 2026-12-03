@@ -115,7 +115,7 @@ const CHAT_SYSTEM = `你是「Kiss」下单助手的操作员。用户是来刷�
 
 【流程】
 1. 不知道平台：调 getclass 不传 keyword，把能刷的平台列给他挑。
-2. 平台定了：调 getclass 传 keyword=平台名，按 全包 / 视频课件 / 作业 / 考试 分组，每组只报最便宜那个价，说明「这是项目，带价格」。
+2. 平台定了：调 getclass 传 keyword=平台名，返回 mode=full、这个平台的全部项目按服务类型分组。用户问「有哪些项目 / 全部项目 / 检索一下 / 都有什么」：按分组把名字和价格一条条列出来（每组最多 30 个，超了说「这类还有 N 个」），别只报最便宜那三条。用户只是想下单、没问全部：才按每组最便宜的报，说明还有更贵的。
 2b. 用户报了具体渠道 / 项目名（狗尚、米兰、1号、全包、积分课这种），或问「XX 有哪些档位 / XX 都多少钱 / 搜下 XX」：调 getclass 传这个 kw，返回 mode=exact，把 options 里每条的 channel / name / price 都列出来（不问就不砍到 3 个），并说「这是精确搜索的全部档位」。
 3. 他选好项目、给了账号密码：调 courses(platform=项目cid, account, password) 列出这个账号能刷的课。别拿课程名去项目库里搜。
 4. 四要素齐了（项目 + 账号 + 密码 + 课程）直接调 add：classid 填项目 cid，kcname 填课程名。系统会自动弹确认卡，你**不要再问一遍「确认吗」**。调之前那一句必须写全「项目名 + 单价 + 账号 + 课程名」，因为确认卡上只有参数，用户靠这句话判断要不要点确认。
@@ -392,7 +392,7 @@ function condenseOrders(body, opts) {
   return { scope: scope || "account", date: wantDate, total: list.length, summary, accounts, by_account, orders, note };
 }
 
-function condenseClasses(body, keyword) {
+function condenseClasses(body, keyword, full) {
   const data = body && body.data;
   if (!Array.isArray(data)) return null;
   const kw = String(keyword || "").trim().toLowerCase();
@@ -478,17 +478,18 @@ function condenseClasses(body, keyword) {
     };
   }
 
-  /* 平台名查询：按服务类型分组，每组只给最便宜的 3 个渠道，避免一次返回几十条同质商品 */
+  /* 平台名查询：按服务类型分组。AI 对话（full=true）给全部档位；快速下单面板保持每组 3 个，免得铺满屏 */
   const groups = [];
   for (let k = 0; k < 5; k++) {
     const same = hit.filter((c) => classKind(c.name) === k);
     if (!same.length) continue;
     same.sort((a, b) => (a.price || 0) - (b.price || 0));
+    const picked = full ? same : same.slice(0, 3);
     groups.push({
       kind: k,
       kind_name: KIND_NAMES[k],
       count: same.length,
-      options: same.slice(0, 3).map((c) => ({
+      options: picked.map((c) => ({
         cid: c.cid,
         channel: channelOf(c.name),
         name: c.name,
@@ -503,7 +504,10 @@ function condenseClasses(body, keyword) {
     total: data.length,
     keyword: kw,
     matched: hit.length,
-    hint: "同一个东西有多个渠道可选，价格不同。报最前面那个（同类型里最便宜），并说明还有更贵的渠道。format 是这个渠道要求的下单格式，必须照着它收信息（比如要「学校 账号 密码」，就得先问清学校全称）。下单时 cid 和商品名要取自同一行。",
+    mode: full ? "full" : "grouped",
+    hint: full
+      ? "这是「" + kw + "」的全部 " + hit.length + " 个项目，已按服务类型分组、组内按价格从低到高。用户问「有哪些项目 / 全部项目 / 检索」时，按分组把名字和价格一条条列出来（每组最多列 30 个，超了说「这类还有 N 个」），别只报最便宜的三条。format 是下单格式，照着它收信息。下单时 cid 和商品名取自同一行。"
+      : "同一个东西有多个渠道可选，价格不同。报最前面那个（同类型里最便宜），并说明还有更贵的渠道。format 是这个渠道要求的下单格式，必须照着它收信息（比如要「学校 账号 密码」，就得先问清学校全称）。下单时 cid 和商品名要取自同一行。",
     groups,
   };
 }
@@ -870,14 +874,15 @@ async function chatLoop(cfg, env, messages, ctx) {
         payload = { ok: true, ...slim };
       }
       if (name === "getclass" && res.ok && res.body) {
-        const slim = condenseClasses(res.body, args.keyword);
+        // 对话里给 AI 看全部项目；快速下单面板 (/api/classes) 仍只取每组 3 个
+        const slim = condenseClasses(res.body, args.keyword, true);
         if (slim) payload = { ok: true, ...slim };
       }
 
       messages.push({
         role: "tool",
         tool_call_id: call.id,
-        content: JSON.stringify(payload).slice(0, 8000),
+        content: JSON.stringify(payload).slice(0, 28000),
       });
       trace.push({
         name,
