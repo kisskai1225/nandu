@@ -36,7 +36,7 @@ const TOOL_LABELS = {
 
 const TOOLS = [
   { type: "function", function: { name: "money", description: "查询账户余额。", parameters: { type: "object", properties: {} } } },
-  { type: "function", function: { name: "getclass", description: "查询可下单的课程/商品。课程总量近 8000 个，一次全拉会超出上下文，所以必须传 keyword 按关键词筛选（如「学习通」「智慧树」「江苏开放大学」）。不传 keyword 只会返回按项目分类的统计概览。", parameters: { type: "object", properties: { keyword: { type: "string", description: "筛选关键词，匹配课程名、项目名和说明文字" } } } } },
+  { type: "function", function: { name: "getclass", description: "查询可刷课程。传 keyword（平台名，如「学习通」「智慧树」「国开」）会返回该平台所有可下单商品，按「全包 / 视频课件 / 作业 / 考试」四类分组，每组给出最便宜的 3 个渠道和对应 cid。不传 keyword 则返回「可刷平台总览」（各平台商品数量和最低价），用来回答用户「你们能刷哪些平台」。", parameters: { type: "object", properties: { keyword: { type: "string", description: "平台名或课程名关键词，如 学习通 / 智慧树 / 超星 / 国开" } } } } },
   { type: "function", function: {
     name: "get", description: "查询某课程对应的代码（做题/观看码）。",
     parameters: { type: "object", properties: { classid: { type: "string", description: "课程ID" }, username: { type: "string", description: "平台账号" } } } } },
@@ -46,7 +46,7 @@ const TOOLS = [
       username: { type: "string", description: "平台下单账号（手机号或学号）" },
       password: { type: "string", description: "账号密码，用户没给就不传" },
       classid: { type: "string", description: "课程商品ID，即 getclass 返回的 cid" },
-      kcname: { type: "string", description: "课程名称，即 getclass 返回的 name，必填" },
+      kcname: { type: "string", description: "要刷的具体课程名，如「高等数学」（用户在自己平台里的课名，不是商品名），必填" },
       kcid: { type: "string", description: "平台内的课程编码，用户提供才传" },
       shuliang: { type: "string", description: "数量，默认1" },
       beizhu: { type: "string", description: "备注" } }, required: ["username", "classid", "kcname"] } } },
@@ -78,10 +78,13 @@ const CHAT_SYSTEM = `你是「Kiss」下单助手的操作员，用中文回答�
 可用工具：查余额、查课程列表、查代码、提交订单、查进度、补刷、改密码、暂停订单、改备注、看日志、批量查单。
 
 规则（必须遵守）：
-1. 下单需要「平台账号 + 密码 + 课程ID」三项。缺任何一项就追问，不要猜、不要编。密码只能由用户提供，绝不自己造。
-2. 用户只说了课程名、没说课程ID时，先调 getclass 查列表，把匹配到的课程名和价格列出来让用户确认。
-2.1 getclass 必须传 keyword（从用户话里提取平台名或课程名，如「学习通」「智慧树」）。不传只会返回分类概览，拿不到 cid。匹配结果多时，按「全包 / 只视频 / 只考试 / 只作业」分组给用户挑，不要只列第一条。
-2.2 调 add 时，classid 和 kcname 必须一起传，都取自 getclass 同一行（cid 和 name）。少传 kcname 上游会以「参数course不能为空」拒单。
+1. 下单三要素：平台账号 + 密码 + 要刷的那门课。缺哪项问哪项，不要猜、不要编。密码只能由用户提供，绝不自己造。
+2. 下单流程必须按这个顺序走，不要跳步：
+2.1 先确定平台（学习通 / 智慧树 / 国开 / 继教 等）。用户没说平台，就调 getclass 不传 keyword，把能刷的平台列出来让他挑。
+2.2 调 getclass 并传 keyword=平台名，返回的是按「全包 / 视频课件 / 作业 / 考试」分好组的商品，每组给了最便宜的渠道和 cid。报给用户时每类只说一个价，不要一次刷十几条。
+2.3 问齐三样：平台账号、密码、具体课程名（用户在自己平台里的课，例如「高等数学」）。课程名必须问到，不能空着。如果选中渠道的 format 里要求「学校」，还得问学校全称。
+2.4 复述一遍「平台 + 服务类型 + 价格 + 账号 + 课程名」让用户点头，再调 add。
+2.5 调 add 时，classid 用用户选中那行的 cid，kcname 用具体课程名，不要填商品名（如「【志强】学习通（全包）」）。用户明确说「整账号全包、不指定哪门课」时，kcname 填商品名兜底。缺 kcname 上游会报「参数 course 不能为空」。
 3. 涉及写操作（下单/补刷/改密码/暂停/改备注），直接调用工具即可——系统会自动弹确认框给用户二次确认。你只需用一句话说明你要做什么。
 4. 余额、价格、订单号、进度这些信息，只能用工具返回的真实值，绝对不要凭空编造。
 5. 工具返回失败时，把返回的 msg 原样告诉用户，并给一句下一步建议。
@@ -140,61 +143,143 @@ function classKind(name) {
   return 4;
 }
 
+/* 常见平台的别名表：用户说「超星」也要能查到「学习通」的商品 */
+const PLATFORM_ALIASES = [
+  ["学习通", ["学习通", "超星", "chaoxing"]],
+  ["智慧树", ["智慧树", "知到", "zhihuishu"]],
+  ["国开", ["国开", "开放大学", "电中", "一网一"]],
+  ["木玛升学", ["木玛"]],
+  ["青书学堂", ["青书"]],
+  ["雨课堂", ["雨课堂"]],
+  ["学堂在线", ["学堂在线"]],
+  ["优学院", ["优学院"]],
+  ["继教/专技", ["继教", "继续教育", "专技"]],
+  ["安全微伴", ["安全微伴"]],
+  ["中国大学MOOC", ["mooc", "慕课"]],
+];
+
+const KIND_NAMES = ["全包/整门代刷", "视频课件/任务点", "作业", "考试/测验", "其他配套"];
+
+function platformOf(c) {
+  const hay = String((c.name || "") + " " + (c.fenleiname || "")).toLowerCase();
+  for (const [p, als] of PLATFORM_ALIASES) {
+    for (const a of als) if (hay.includes(a.toLowerCase())) return p;
+  }
+  return "";
+}
+
+function channelOf(name) {
+  const m = String(name || "").match(/^【[^】]*】/);
+  return m ? m[0] : "";
+}
+
+/* 关键词展开：用户说「超星」要能匹配到「学习通」，说「知到」要能匹配到「智慧树」 */
+function expandKeyword(kw) {
+  const k = String(kw || "").trim().toLowerCase();
+  if (!k) return [];
+  for (const [, als] of PLATFORM_ALIASES) {
+    if (als.some((a) => a.toLowerCase().includes(k) || k.includes(a.toLowerCase()))) {
+      return als.map((a) => a.toLowerCase());
+    }
+  }
+  return [k];
+}
+
+/* 每个渠道的下单格式不一样，有的要「学校 账号 密码」，有的只要「账号 密码」，必须原样告诉用户 */
+function orderFormat(c) {
+  const t = String(c.content || "");
+  const m = t.match(/格式[：:]\s*([\s\S]*?)(?:<br\s*\/?>|说明|$)/i);
+  return m ? m[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 40) : "";
+}
+
+function orderNote(c) {
+  const raw = String(c.content || "").replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  const i = raw.indexOf("说明");
+  const s = i >= 0 ? raw.slice(i + 2) : raw;
+  return s.replace(/^[：:\s、]+/, "").trim().slice(0, 60);
+}
+
 function condenseClasses(body, keyword) {
   const data = body && body.data;
   if (!Array.isArray(data)) return null;
   const kw = String(keyword || "").trim().toLowerCase();
 
+  /* 没给平台：先给「能刷哪些平台」的总览，用户选完再查具体商品 */
   if (!kw) {
-    const groups = new Map();
+    const map = new Map();
+    let other = 0;
     for (const c of data) {
-      const g = c.fenleiname || "其他";
-      let o = groups.get(g);
-      if (!o) {
-        o = { group: g, count: 0, min_price: c.price, sample: c.name };
-        groups.set(g, o);
+      // 「答案收录」「题库采集」是几毛钱的配套工具，混进来会把平台最低价拉到失真
+      if (/采集|收录|题库|查成绩|查分|账号/.test(c.name || "")) {
+        other++;
+        continue;
       }
-      o.count++;
+      const p = platformOf(c);
+      if (!p) {
+        other++;
+        continue;
+      }
+      let o = map.get(p);
+      if (!o) {
+        o = { platform: p, goods: 0, min_price: c.price, cheapest_cid: c.cid, cheapest_name: c.name };
+        map.set(p, o);
+      }
+      o.goods++;
       if (typeof c.price === "number" && c.price < o.min_price) {
         o.min_price = c.price;
-        o.sample = c.name;
+        o.cheapest_cid = c.cid;
+        o.cheapest_name = c.name;
       }
     }
     return {
       total: data.length,
-      hint: "未按关键词筛选，下面是项目分类概览。请带上 keyword 再查一次才能拿到具体 cid。",
-      groups: [...groups.values()].sort((a, b) => b.count - a.count).slice(0, 40),
+      hint: "这是可刷平台总览。确定平台后，用 keyword=平台名 再查一次，才能拿到可下单商品的 cid 和价格。别直接拿这里的 cid 下单，它只是该平台最便宜的一个商品。另外还有几千个学校自建站、小众平台没列出来，用户报名字可以直接搜。",
+      platforms: [...map.values()].sort((a, b) => {
+        const ia = PLATFORM_ALIASES.findIndex(([p]) => p === a.platform);
+        const ib = PLATFORM_ALIASES.findIndex(([p]) => p === b.platform);
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || b.goods - a.goods;
+      }),
+      other_goods: other,
     };
   }
 
+  const kws = expandKeyword(kw);
   const hit = [];
   for (const c of data) {
-    const hay = (c.name || "") + " " + (c.fenleiname || "") + " " + (c.content || "");
-    if (!hay.toLowerCase().includes(kw)) continue;
+    const hay = ((c.name || "") + " " + (c.fenleiname || "") + " " + (c.content || "")).toLowerCase();
+    if (!kws.some((k) => hay.includes(k))) continue;
     // 「题库采集」「章测收录」这类是配套工具，不是用户要买的服务，除非用户点名要
     if (/采集|收录|题库|查成绩|查分/.test(c.name || "") && !/采集|收录|题库|查/.test(kw)) continue;
     hit.push(c);
   }
-  hit.sort((a, b) => {
-    const ka = classKind(a.name);
-    const kb = classKind(b.name);
-    if (ka !== kb) return ka - kb;
-    return (a.price || 0) - (b.price || 0);
-  });
+
+  /* 按服务类型分组，每组只给最便宜的 3 个渠道，避免一次返回几十条同质商品 */
+  const groups = [];
+  for (let k = 0; k < 5; k++) {
+    const same = hit.filter((c) => classKind(c.name) === k);
+    if (!same.length) continue;
+    same.sort((a, b) => (a.price || 0) - (b.price || 0));
+    groups.push({
+      kind: k,
+      kind_name: KIND_NAMES[k],
+      count: same.length,
+      options: same.slice(0, 3).map((c) => ({
+        cid: c.cid,
+        channel: channelOf(c.name),
+        name: c.name,
+        price: c.price,
+        format: orderFormat(c),
+        note: orderNote(c),
+      })),
+    });
+  }
+
   return {
     total: data.length,
     keyword: kw,
     matched: hit.length,
-    showing: Math.min(hit.length, 30),
-    hint: "kind 字段：0=全包 1=视频/课件 2=作业 3=考试 4=其他。回答时按 kind 分组，让用户挑。",
-    items: hit.slice(0, 30).map((c) => ({
-      cid: c.cid,
-      name: c.name,
-      kind: classKind(c.name),
-      price: c.price,
-      group: c.fenleiname,
-      note: String(c.content || "").replace(/\s+/g, " ").slice(0, 50),
-    })),
+    hint: "同一个东西有多个渠道可选，价格不同。报最前面那个（同类型里最便宜），并说明还有更贵的渠道。format 是这个渠道要求的下单格式，必须照着它收信息（比如要「学校 账号 密码」，就得先问清学校全称）。下单时 cid 和商品名要取自同一行。",
+    groups,
   };
 }
 
