@@ -62,8 +62,8 @@ const TOOLS = [
       shuliang: { type: "string", description: "数量，默认1" },
       beizhu: { type: "string", description: "备注" } }, required: ["username", "classid", "kcname"] } } },
   { type: "function", function: {
-    name: "chadan", description: "查询订单进度与状态。传 id 查单条；传 username 查该账号全部订单（用户问「我的订单 / 刷到哪了 / 进度」时填默认账号）。不传 username 上游会报错。",
-    parameters: { type: "object", properties: { id: { type: "string", description: "订单ID" }, username: { type: "string", description: "平台账号" } } } } },
+    name: "chadan", description: "查询订单。传 id 查单条；传 username 查某个账号的订单。两个都不传 = 查全部账号（用户问「今天刷了哪些 / 一共几单 / 都下了什么」时用这个），scope 默认 today 只看今天。",
+    parameters: { type: "object", properties: { id: { type: "string", description: "订单ID" }, username: { type: "string", description: "平台账号" }, scope: { type: "string", description: "不传 username 时生效：today 只看今天（默认），all 查全部历史" } } } } },
   { type: "function", function: {
     name: "budan", description: "对已有订单补刷（写操作）。",
     parameters: { type: "object", properties: { id: { type: "string", description: "订单ID" } }, required: ["id"] } } },
@@ -121,10 +121,12 @@ const CHAT_SYSTEM = `你是「Kiss」下单助手的操作员。用户是来刷�
 5. 缺哪个问哪个。密码只能用户给，不能猜、不能编。
 
 【查订单】
-用户问「我的订单」「刷到哪了」「还剩多少」，直接调 chadan（username 填默认账号；没有默认账号就问一句「账号是多少」）。展示成一行一条：
-· 形势与政策I+Ⅲ+Ⅴ（2026秋） 47% 已暂停
-每条只写「课程 进度 状态」，不要在主句里塞括号解释，原因等用户追问再说。最多 5 条，多的加一句「还有 N 单」。备注里的「要求积分 / 每日限制 / 累计积分天数」是积分规则，别读成天数。
-用户问「为什么停了」，调 logs 看日志再回答，别猜。
+· 「今天刷了哪些 / 今天几单 / 都下了什么」= 问全部账号，调 chadan 不传 username（scope=today）。别只查默认账号。
+  先一句汇总「今天 6 单：进行中 2、排队中 1、待处理 3」，再一行一条「课程 进度 状态」。不同账号混着时行尾带账号后四位，如「艺术美学 0% 待处理 ·3771」；同一账号不用标。
+· 「我的订单 / 刷到哪了 / 还剩多少」= 某个账号，username 填默认账号；没有默认账号就问「账号是多少」。
+· 每条只写「课程 进度 状态」，不塞括号解释，原因等用户追问再说。最多 6 条，多的加一句「还有 N 单」。
+· 备注里的「要求积分 / 每日限制 / 累计积分天数」是积分规则，别读成天数。
+· 问「为什么停了 / 怎么失败了」，调 logs 看日志再回答，别猜。
 
 【怎么排版】
 · 纯文本，别用 Markdown：不写 **加粗**、不写 # 标题、不写 | 表格 |、不写代码块围栏。
@@ -277,26 +279,65 @@ function parseRemark(t) {
   return out;
 }
 
-function condenseOrders(body) {
+/* 北京时间今天，用于「今天刷了哪些」这类按天统计 */
+function bjToday() {
+  return new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
+}
+
+/* 展示顺序：越需要处理的越靠前 */
+const STATUS_ORDER = ["进行中", "队列中", "待处理", "已暂停", "失败", "异常已忽略", "已完成"];
+
+function condenseOrders(body, opts) {
+  const scope = (opts && opts.scope) || "";
   const d = body && body.data;
   const arr = Array.isArray(d) ? d : d && typeof d === "object" ? [d] : [];
   if (!arr.length) return { total: 0, orders: [], note: "没有订单" };
-  const sorted = arr.slice().sort((a, b) => String(b.createTime || "").localeCompare(String(a.createTime || "")));
-  const orders = sorted.slice(0, 10).map((o) => ({
-    id: String(o.id || ""),
-    项目: String(o.ptname || ""),
-    课程: String(o.kcname || ""),
-    账号: String(o.user || ""),
-    状态: String(o.status || ""),
-    进度: fmtPct(o.progress),
-    下单: String(o.createTime || ""),
-    备注: parseRemark(o.remarks),
-  }));
-  return {
-    total: arr.length,
-    orders,
-    note: "进度是已刷比例；备注里是平台写的说明。展示时按「项目 · 课程 · 进度 · 状态」一行一条，超过 5 条只说前 5 条加总数。",
-  };
+
+  const today = bjToday();
+  const list = scope === "today" ? arr.filter((o) => String(o.createTime || "").slice(0, 10) === today) : arr;
+  if (!list.length) {
+    return {
+      scope: "today", date: today, total: 0, orders: [],
+      note: "今天这个账号名下一个订单都没有。如果用户问的是「今天一共下了几单」，需要查全部账号，见下。",
+    };
+  }
+
+  const sorted = list.slice().sort((a, b) => String(b.createTime || "").localeCompare(String(a.createTime || "")));
+
+  const count = {};
+  for (const o of list) {
+    const st = String(o.status || "").trim() || "未知";
+    count[st] = (count[st] || 0) + 1;
+  }
+  const summary = {};
+  for (const st of STATUS_ORDER) if (count[st]) summary[st] = count[st];
+  for (const st of Object.keys(count)) if (!summary[st]) summary[st] = count[st];
+
+  const accounts = [...new Set(list.map((o) => String(o.user || "").trim()).filter(Boolean))];
+
+  const orders = sorted.slice(0, 12).map((o) => {
+    const row = {
+      id: String(o.id || o.yid || ""),
+      课程: String(o.kcname || "").trim() || "（未指定课程）",
+      状态: String(o.status || ""),
+      进度: fmtPct(o.progress),
+      账号: String(o.user || ""),
+      项目: String(o.ptname || ""),
+      下单: String(o.createTime || ""),
+    };
+    const remark = parseRemark(o.remarks);
+    if (remark["原因"]) row.原因 = remark["原因"];
+    return row;
+  });
+
+  let note;
+  if (scope === "today") {
+    note = "这是全部账号今天的订单，accounts 是涉及到的账号。先说一句汇总（今天 N 单，进行中 X、排队 Y、待处理 Z），再一行一条「课程 进度 状态」；涉及多个账号时行尾带账号后四位以便区分。最多列 6 条，多的只说「还有 N 单」。";
+  } else {
+    note = "进度是已刷比例。展示时按「课程 进度 状态」一行一条，超过 5 条只说前 5 条加总数。";
+  }
+
+  return { scope: scope || "account", date: today, total: list.length, summary, accounts, orders, note };
 }
 
 function condenseClasses(body, keyword) {
@@ -734,7 +775,15 @@ async function chatLoop(cfg, env, messages, ctx) {
           const fixedName = resolveCourseName(args.username, args.kcname);
           if (fixedName && fixedName !== args.kcname) args.kcname = fixedName;
         }
-        res = await nanduCall(name, args, cfg, env);
+        /* 既没给订单号也没给账号 = 查全部账号，「今天刷了哪些」走这条 */
+        let actName = name;
+        let orderScope = "";
+        if (name === "chadan" && !args.id && !args.username) {
+          actName = "plchadan";
+          orderScope = args.scope === "all" ? "all" : "today";
+        }
+        res = await nanduCall(actName, args, cfg, env);
+        res.orderScope = orderScope;
         if (name === "getclass" && res.ok && res.body && Array.isArray(res.body.data)) {
           CLASS_CACHE = { at: Date.now(), data: res.body.data };
         }
@@ -742,7 +791,7 @@ async function chatLoop(cfg, env, messages, ctx) {
 
       let payload = res;
       if ((name === "chadan" || name === "plchadan") && res.ok && res.body) {
-        const slim = condenseOrders(res.body);
+        const slim = condenseOrders(res.body, { scope: res.orderScope || "" });
         payload = { ok: true, ...slim };
       }
       if (name === "getclass" && res.ok && res.body) {
