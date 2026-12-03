@@ -291,7 +291,7 @@ const STATUS_ORDER = ["进行中", "队列中", "待处理", "已暂停", "失�
 /* 拼成「课程 进度 状态（账号后四位）」，让模型照抄，避免它自己换格式 */
 function orderLine(o) {
   const acct = String(o.账号 || "").trim();
-  return `${o.课程} ${o.进度 || "0%"} ${o.状态}${acct ? "（" + acct.slice(-4) + "）" : ""}`;
+  return `${o.课程} ${o.进度 || "0%"} ${o.状态}${acct ? " ·" + acct.slice(-4) : ""}`;
 }
 
 /* 单条订单裁成模型能直接念的一行 */
