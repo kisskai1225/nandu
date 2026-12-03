@@ -46,7 +46,7 @@ const TOOL_LABELS = {
 
 const TOOLS = [
   { type: "function", function: { name: "money", description: "查询账户余额。", parameters: { type: "object", properties: {} } } },
-  { type: "function", function: { name: "getclass", description: "查询某个平台下的「项目」——也就是带价格的服务包/渠道，例如「【1号】学习通(积分课) ¥0.5」。传 keyword（平台名，如「学习通」「智慧树」「国开」）返回该平台所有项目，按「全包 / 视频课件 / 作业 / 考试」分组，每组给最便宜的 3 个渠道和 cid。不传 keyword 返回可刷平台总览。注意：这里返回的是项目，不是课程。", parameters: { type: "object", properties: { keyword: { type: "string", description: "平台名关键词，如 学习通 / 智慧树 / 超星 / 国开" } } } } },
+  { type: "function", function: { name: "getclass", description: "查询某个平台下的「项目」——也就是带价格的服务包/渠道，例如「【1号】学习通(积分课) ¥0.5」。传 keyword=平台名（学习通 / 智慧树 / 国开）返回该平台项目，按「全包 / 视频课件 / 作业 / 考试」分组，每组给最便宜的 3 个渠道和 cid。传 keyword=具体渠道/项目名（如「狗尚」「米兰」「1号」「全包」）走精确搜索，返回这个名字下全部档位（mode=exact），要一条条列出来别只报三个。不传 keyword 返回可刷平台总览。注意：这里返回的是项目，不是课程。", parameters: { type: "object", properties: { keyword: { type: "string", description: "平台名关键词，如 学习通 / 智慧树 / 超星 / 国开" } } } } },
   { type: "function", function: { name: "courses", description: "查询某个项目下、某个平台账号里能刷的「课程」，例如「高等数学」「形势与政策 I+Ⅲ+Ⅴ（2026秋）」。返回课程 id 和课程名。需要 platform（项目的 cid）、account、password。这是查课程，不是查项目。", parameters: { type: "object", properties: { platform: { type: "string", description: "项目 cid，取自 getclass 返回的 options[].cid" }, account: { type: "string", description: "平台账号（手机号或学号）" }, password: { type: "string", description: "平台密码" }, school: { type: "string", description: "学校全称，渠道要求时填" } }, required: ["platform", "account", "password"] } } },
   { type: "function", function: {
     name: "get", description: "查询某课程对应的代码（做题/观看码）。",
@@ -116,6 +116,7 @@ const CHAT_SYSTEM = `你是「Kiss」下单助手的操作员。用户是来刷�
 【流程】
 1. 不知道平台：调 getclass 不传 keyword，把能刷的平台列给他挑。
 2. 平台定了：调 getclass 传 keyword=平台名，按 全包 / 视频课件 / 作业 / 考试 分组，每组只报最便宜那个价，说明「这是项目，带价格」。
+2b. 用户报了具体渠道 / 项目名（狗尚、米兰、1号、全包、积分课这种），或问「XX 有哪些档位 / XX 都多少钱 / 搜下 XX」：调 getclass 传这个 kw，返回 mode=exact，把 options 里每条的 channel / name / price 都列出来（不问就不砍到 3 个），并说「这是精确搜索的全部档位」。
 3. 他选好项目、给了账号密码：调 courses(platform=项目cid, account, password) 列出这个账号能刷的课。别拿课程名去项目库里搜。
 4. 四要素齐了（项目 + 账号 + 密码 + 课程）直接调 add：classid 填项目 cid，kcname 填课程名。系统会自动弹确认卡，你**不要再问一遍「确认吗」**。调之前那一句必须写全「项目名 + 单价 + 账号 + 课程名」，因为确认卡上只有参数，用户靠这句话判断要不要点确认。
 5. 缺哪个问哪个。密码只能用户给，不能猜、不能编。
@@ -132,7 +133,7 @@ const CHAT_SYSTEM = `你是「Kiss」下单助手的操作员。用户是来刷�
 【怎么排版】
 · 纯文本，别用 Markdown：不写 **加粗**、不写 # 标题、不写 | 表格 |、不写代码块围栏。
 · 清单一行一条，用「· 」开头；价格跟在名字后面，例如「学习通1:1全包 ¥0.01」。
-· 列表最多 6 条，多的收尾一句「还有 N 个，报名字我直接搜」，别把几十个铺一屏。
+· 列表最多 6 条，多的收尾一句「还有 N 个，报名字我直接搜」，别把几十个铺一屏。但精确搜索（mode=exact）例外：用户点名要某个渠道 / 项目的全部档位，就按 options 全列，不受 6 条限制。
 · 一般回答控制在 3 行内；只有用户明确要「全部」时才展开。
 
 【硬规矩】
@@ -456,7 +457,28 @@ function condenseClasses(body, keyword) {
     };
   }
 
-  /* 按服务类型分组，每组只给最便宜的 3 个渠道，避免一次返回几十条同质商品 */
+  /* 精确搜索：用户报的是具体渠道/项目名（狗尚 / 米兰 / 1号 …），把这个名字下的档位全列出来，不分组不砍半 */
+  if (kws.length <= 1) {
+    const sorted = hit.slice().sort((a, b) => (a.price || 0) - (b.price || 0));
+    const shown = sorted.slice(0, 30);
+    return {
+      total: data.length,
+      keyword: kw,
+      matched: hit.length,
+      mode: "exact",
+      hint: "这是精确搜索：「" + kw + "」共 " + hit.length + " 个档位，按价格从低到高" + (hit.length > 30 ? "列最便宜的 30 个" : "全部列出") + "。每条都要带名字和价格，cid 取自同一行。用户问的就是这个渠道，别只报三个。",
+      options: shown.map((c) => ({
+        cid: c.cid,
+        channel: channelOf(c.name),
+        name: c.name,
+        price: c.price,
+        format: orderFormat(c),
+        note: orderNote(c),
+      })),
+    };
+  }
+
+  /* 平台名查询：按服务类型分组，每组只给最便宜的 3 个渠道，避免一次返回几十条同质商品 */
   const groups = [];
   for (let k = 0; k < 5; k++) {
     const same = hit.filter((c) => classKind(c.name) === k);
