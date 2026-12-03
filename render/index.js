@@ -630,6 +630,11 @@ const __worker = {
     /* 平台后台接口（查课 / 批量下单）：需要后台登录 Token，存在环境变量 PT_TOKEN 里 */
     async function bizCall(pathname2, payload, tokenIn) {
       if (tokenIn) PT_SESSION.token = String(tokenIn);
+      // 内存没有就回 KV 捞上次登录的 token，避免实例重启后逼用户重新填验证码
+      if (!PT_SESSION.token) {
+        const saved = await kvGet(env, "pt_token");
+        if (saved) { PT_SESSION.token = saved; PT_SESSION.at = Date.now(); }
+      }
       if (!PT_SESSION.token) await ensureLogin(env);
       const token = String(PT_SESSION.token || env.PT_TOKEN || "").trim();
       if (!token) return { ok: false, no_token: true, need_login: true, error: "还没登录平台后台" };
@@ -650,6 +655,7 @@ const __worker = {
       if (!j) return { ok: false, error: "平台返回异常（HTTP " + r.status + "）" };
       if (j.status === 401 || /未登录|过期|重新登录/.test(String(j.msg || ""))) {
         PT_SESSION.token = "";
+        await kvDel(env, "pt_token");
         if (await ensureLogin(env)) {
           try {
             const r2 = await fetch("https://nanduwk.com" + pathname2, {
@@ -679,6 +685,7 @@ const __worker = {
       if (!username || !password) return json({ ok: false, error: "平台账号和密码都要填" }, 400);
       const r = await ptLogin(username, password, String(p.uuid || ""), String(p.captcha || ""));
       if (!r.ok) return json(r);
+      await kvPut(env, "pt_token", PT_SESSION.token);
       return json({ ok: true, user: r.user, token: PT_SESSION.token });
     }
 
@@ -842,8 +849,40 @@ const __worker = {
  * 环境变量：UID / KEY / ACCESS_TOKEN / LLM_KEY / LLM_BASE / MODEL
  * ============================================================ */
 
-/* 平台后台登录态：内存保存，实例重启/休眠后需重新登录 */
+/* 平台后台登录态：内存保存，同时写入 Cloudflare KV，实例重启后自动恢复 */
 const PT_SESSION = { token: "", at: 0, user: "" };
+
+function kvUrl(env, key) {
+  return "https://api.cloudflare.com/client/v4/accounts/" + env.CF_ACCOUNT +
+    "/storage/kv/namespaces/" + env.CF_KV + "/values/" + encodeURIComponent(key);
+}
+function kvReady(env) {
+  return !!(env.CF_TOKEN && env.CF_ACCOUNT && env.CF_KV);
+}
+async function kvGet(env, key) {
+  if (!kvReady(env)) return "";
+  try {
+    const r = await fetch(kvUrl(env, key), { headers: { Authorization: "Bearer " + env.CF_TOKEN } });
+    if (!r.ok) return "";
+    return (await r.text()).trim();
+  } catch (e) { return ""; }
+}
+async function kvPut(env, key, val) {
+  if (!kvReady(env)) return;
+  try {
+    await fetch(kvUrl(env, key), {
+      method: "PUT",
+      headers: { Authorization: "Bearer " + env.CF_TOKEN },
+      body: String(val),
+    });
+  } catch (e) {}
+}
+async function kvDel(env, key) {
+  if (!kvReady(env)) return;
+  try {
+    await fetch(kvUrl(env, key), { method: "DELETE", headers: { Authorization: "Bearer " + env.CF_TOKEN } });
+  } catch (e) {}
+}
 
 async function ptCaptcha() {
   let r;
@@ -930,6 +969,9 @@ function buildEnv() {
     PT_TOKEN: process.env.PT_TOKEN || "", // 平台后台登录 Token，用于查课程 / 批量下单
     PT_USER: process.env.PT_USER || "", // 保存的平台登录账号，用于自动登录
     PT_PASS: process.env.PT_PASS || "", // 保存的平台登录密码，用于自动登录
+    CF_TOKEN: process.env.CF_TOKEN || "", // Cloudflare API Token，用于读写 KV
+    CF_ACCOUNT: process.env.CF_ACCOUNT || "",
+    CF_KV: process.env.CF_KV || "", // KV 命名空间，用来持久化平台登录态
     CONFIG: null, // 没有 KV，配置只读，改环境变量
   };
 }
