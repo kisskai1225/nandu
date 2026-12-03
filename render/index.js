@@ -62,7 +62,7 @@ const TOOLS = [
       shuliang: { type: "string", description: "数量，默认1" },
       beizhu: { type: "string", description: "备注" } }, required: ["username", "classid", "kcname"] } } },
   { type: "function", function: {
-    name: "chadan", description: "查询订单进度与状态。传 id 查单条；传 username 查该账号全部订单（用户问「我的订单 / 刷到哪了 / 进度」时用常用账号填 username）。不传 username 上游会报错。",
+    name: "chadan", description: "查询订单进度与状态。传 id 查单条；传 username 查该账号全部订单（用户问「我的订单 / 刷到哪了 / 进度」时填默认账号）。不传 username 上游会报错。",
     parameters: { type: "object", properties: { id: { type: "string", description: "订单ID" }, username: { type: "string", description: "平台账号" } } } } },
   { type: "function", function: {
     name: "budan", description: "对已有订单补刷（写操作）。",
@@ -121,7 +121,7 @@ const CHAT_SYSTEM = `你是「Kiss」下单助手的操作员。用户是来刷�
 5. 缺哪个问哪个。密码只能用户给，不能猜、不能编。
 
 【查订单】
-用户问「我的订单」「刷到哪了」「还剩多少」，直接调 chadan（username 用常用账号）。展示成一行一条：
+用户问「我的订单」「刷到哪了」「还剩多少」，直接调 chadan（username 填默认账号；没有默认账号就问一句「账号是多少」）。展示成一行一条：
 · 形势与政策I+Ⅲ+Ⅴ（2026秋）｜47%｜刷课中
 按状态给一句判断：已暂停 → 说冻结原因；已完成 → 说可以补刷；等待开刷 → 说大概什么时候开始。最多列 5 条，多的加一句「还有 N 单」。
 用户问「为什么停了」，调 logs 看日志再回答，别猜。
@@ -677,7 +677,7 @@ async function chatLoop(cfg, env, messages, ctx) {
   const trace = [];
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     const acct = ctx && ctx.account ? String(ctx.account).trim() : "";
-    const sys = CHAT_SYSTEM + (acct ? "\n\n【用户常用账号】" + acct + "。用户说「我的订单 / 刷到哪了 / 进度」而没给账号时，直接用它查，不要再问。" : "");
+    const sys = CHAT_SYSTEM + (acct ? "\n\n【用户账号】" + acct + " 是他的默认账号。他说「我的订单 / 刷到哪了 / 进度」时直接用这个账号查，不要再问账号。" : "");
     const msg = await llmChat(cfg, [{ role: "system", content: sys }, ...messages], TOOLS);
     messages.push(msg);
     const calls = msg.tool_calls || [];
