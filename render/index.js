@@ -313,18 +313,27 @@ function condenseOrders(body, opts) {
 
   const today = bjToday();
   const list = scope === "today" ? arr.filter((o) => String(o.createTime || "").slice(0, 10) === today) : arr;
-  const byTime = (a) => a.slice().sort((x, y) => String(y.createTime || "").localeCompare(String(x.createTime || "")));
 
   /* 刚过零点时「今天」必然是空的，顺手带上最近几单，模型就不用再查一遍 */
   if (!list.length) {
-    const recent = byTime(arr).slice(0, 8).map(orderRow);
+    const rk = (o) => {
+      const i = STATUS_ORDER.indexOf(String(o.status || "").trim());
+      return i < 0 ? STATUS_ORDER.length : i;
+    };
+    const recent = arr.slice()
+      .sort((a, b) => rk(a) - rk(b) || String(b.createTime || "").localeCompare(String(a.createTime || "")))
+      .slice(0, 8).map(orderRow);
     return {
       scope: "today", date: today, total: 0, recent,
       note: "今天还没有下单。recent 是最近几单（多半是昨天深夜的）。直接说「今天还没下，最近这几单是昨天几点的」，别说成今天下的，也别追问。",
     };
   }
 
-  const sorted = byTime(list);
+  const rank = (o) => {
+    const i = STATUS_ORDER.indexOf(String(o.status || "").trim());
+    return i < 0 ? STATUS_ORDER.length : i;
+  };
+  const sorted = list.slice().sort((a, b) => rank(a) - rank(b) || String(b.createTime || "").localeCompare(String(a.createTime || "")));
 
   const count = {};
   for (const o of list) {
@@ -341,7 +350,7 @@ function condenseOrders(body, opts) {
 
   let note;
   if (scope === "today") {
-    note = "这是全部账号今天的订单，accounts 是涉及到的账号。先说一句汇总（今天 N 单，进行中 X、排队 Y、待处理 Z），再一行一条「课程 进度 状态」；涉及多个账号时行尾带账号后四位以便区分。最多列 6 条，多的只说「还有 N 单」。";
+    note = "这是全部账号今天的订单，accounts 是涉及到的账号。先说一句汇总（今天 N 单，进行中 X、排队 Y、待处理 Z），再一行一条「课程 进度 状态」；涉及多个账号时在行尾用括号带账号后四位，例如「艺术美学 0% 待处理（3771）」。最多列 6 条，多的只说「还有 N 单」。";
   } else {
     note = "进度是已刷比例。展示时按「课程 进度 状态」一行一条，超过 5 条只说前 5 条加总数。";
   }
