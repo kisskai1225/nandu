@@ -36,7 +36,7 @@ const TOOL_LABELS = {
 
 const TOOLS = [
   { type: "function", function: { name: "money", description: "查询账户余额。", parameters: { type: "object", properties: {} } } },
-  { type: "function", function: { name: "getclass", description: "获取可下单的课程/商品列表，含 classid、名称、价格。下单前若 classid 不确定必须先调用它。", parameters: { type: "object", properties: {} } } },
+  { type: "function", function: { name: "getclass", description: "查询可下单的课程/商品。课程总量近 8000 个，一次全拉会超出上下文，所以必须传 keyword 按关键词筛选（如「学习通」「智慧树」「江苏开放大学」）。不传 keyword 只会返回按项目分类的统计概览。", parameters: { type: "object", properties: { keyword: { type: "string", description: "筛选关键词，匹配课程名、项目名和说明文字" } } } } },
   { type: "function", function: {
     name: "get", description: "查询某课程对应的代码（做题/观看码）。",
     parameters: { type: "object", properties: { classid: { type: "string", description: "课程ID" }, username: { type: "string", description: "平台账号" } } } } },
@@ -78,6 +78,7 @@ const CHAT_SYSTEM = `你是「Kiss」下单助手的操作员，用中文回答�
 规则（必须遵守）：
 1. 下单需要「账号 + 课程ID」两项。缺任何一项就追问，不要猜、不要编。
 2. 用户只说了课程名、没说课程ID时，先调 getclass 查列表，把匹配到的课程名和价格列出来让用户确认。
+2.1 getclass 必须传 keyword（从用户话里提取平台名或课程名，如「学习通」「智慧树」）。不传只会返回分类概览，拿不到 cid。匹配结果多时，按「全包 / 只视频 / 只考试 / 只作业」分组给用户挑，不要只列第一条。
 3. 涉及写操作（下单/补刷/改密码/暂停/改备注），直接调用工具即可——系统会自动弹确认框给用户二次确认。你只需用一句话说明你要做什么。
 4. 余额、价格、订单号、进度这些信息，只能用工具返回的真实值，绝对不要凭空编造。
 5. 工具返回失败时，把返回的 msg 原样告诉用户，并给一句下一步建议。
@@ -120,6 +121,78 @@ function mask(v) {
   if (!v) return "";
   if (v.length <= 8) return "*".repeat(v.length);
   return v.slice(0, 4) + "*".repeat(v.length - 8) + v.slice(-4);
+}
+
+/* 课程列表压缩：全量近 8000 条、3MB，整包塞进上下文会被截断，只留关键字段并按关键词筛 */
+let CLASS_CACHE = { at: 0, data: null };
+const CLASS_CACHE_MS = 5 * 60 * 1000;
+
+/* 把课程名归到 5 类，排序时全包优先，避免「题库采集」这种 0.007 元的配套服务排在最前 */
+function classKind(name) {
+  const n = String(name || "");
+  if (/全包|包过|一条龙|托管/.test(n)) return 0;
+  if (/视频|课件|任务点|时长|阅读|直播|积分/.test(n)) return 1;
+  if (/作业/.test(n)) return 2;
+  if (/考试|测验|章测/.test(n)) return 3;
+  return 4;
+}
+
+function condenseClasses(body, keyword) {
+  const data = body && body.data;
+  if (!Array.isArray(data)) return null;
+  const kw = String(keyword || "").trim().toLowerCase();
+
+  if (!kw) {
+    const groups = new Map();
+    for (const c of data) {
+      const g = c.fenleiname || "其他";
+      let o = groups.get(g);
+      if (!o) {
+        o = { group: g, count: 0, min_price: c.price, sample: c.name };
+        groups.set(g, o);
+      }
+      o.count++;
+      if (typeof c.price === "number" && c.price < o.min_price) {
+        o.min_price = c.price;
+        o.sample = c.name;
+      }
+    }
+    return {
+      total: data.length,
+      hint: "未按关键词筛选，下面是项目分类概览。请带上 keyword 再查一次才能拿到具体 cid。",
+      groups: [...groups.values()].sort((a, b) => b.count - a.count).slice(0, 40),
+    };
+  }
+
+  const hit = [];
+  for (const c of data) {
+    const hay = (c.name || "") + " " + (c.fenleiname || "") + " " + (c.content || "");
+    if (!hay.toLowerCase().includes(kw)) continue;
+    // 「题库采集」「章测收录」这类是配套工具，不是用户要买的服务，除非用户点名要
+    if (/采集|收录|题库|查成绩|查分/.test(c.name || "") && !/采集|收录|题库|查/.test(kw)) continue;
+    hit.push(c);
+  }
+  hit.sort((a, b) => {
+    const ka = classKind(a.name);
+    const kb = classKind(b.name);
+    if (ka !== kb) return ka - kb;
+    return (a.price || 0) - (b.price || 0);
+  });
+  return {
+    total: data.length,
+    keyword: kw,
+    matched: hit.length,
+    showing: Math.min(hit.length, 30),
+    hint: "kind 字段：0=全包 1=视频/课件 2=作业 3=考试 4=其他。回答时按 kind 分组，让用户挑。",
+    items: hit.slice(0, 30).map((c) => ({
+      cid: c.cid,
+      name: c.name,
+      kind: classKind(c.name),
+      price: c.price,
+      group: c.fenleiname,
+      note: String(c.content || "").replace(/\s+/g, " ").slice(0, 50),
+    })),
+  };
 }
 
 async function readJson(req) {
@@ -302,18 +375,33 @@ async function chatLoop(cfg, env, messages) {
         break;
       }
 
-      const res = await nanduCall(name, args, cfg, env);
+      let res;
+      if (name === "getclass" && CLASS_CACHE.data && Date.now() - CLASS_CACHE.at < CLASS_CACHE_MS) {
+        res = { ok: true, http: 200, cached: true, body: { msg: "获取成功", code: "1", data: CLASS_CACHE.data } };
+      } else {
+        res = await nanduCall(name, args, cfg, env);
+        if (name === "getclass" && res.ok && res.body && Array.isArray(res.body.data)) {
+          CLASS_CACHE = { at: Date.now(), data: res.body.data };
+        }
+      }
+
+      let payload = res;
+      if (name === "getclass" && res.ok && res.body) {
+        const slim = condenseClasses(res.body, args.keyword);
+        if (slim) payload = { ok: true, ...slim };
+      }
+
       messages.push({
         role: "tool",
         tool_call_id: call.id,
-        content: JSON.stringify(res).slice(0, 4000),
+        content: JSON.stringify(payload).slice(0, 8000),
       });
       trace.push({
         name,
         label: TOOL_LABELS[name] || name,
         args,
         ok: res.ok,
-        body: res.body,
+        body: name === "getclass" ? payload : res.body,
         error: res.error,
       });
     }
