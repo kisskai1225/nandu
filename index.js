@@ -124,7 +124,7 @@ const CHAT_SYSTEM = `你是「Kiss」下单助手的操作员。用户是来刷�
 · 「今天刷了哪些 / 今天几单 / 都下了什么」= 问全部账号，调 chadan 不传 username（scope=today）。别只查默认账号。
   先一句汇总「今天 6 单：进行中 2、排队中 1、待处理 3」，再一行一条「课程 进度 状态」。不同账号混着时行尾带账号后四位，如「艺术美学 0% 待处理 ·3771」；同一账号不用标。
 · 「我的订单 / 刷到哪了 / 还剩多少」= 某个账号，username 填默认账号；没有默认账号就问「账号是多少」。
-· 每条只写「课程 进度 状态」，不塞括号解释，原因等用户追问再说。最多 6 条，多的加一句「还有 N 单」。
+· 每条只写「课程 进度 状态」，状态照原词（进行中 / 队列中 / 待处理 / 已暂停 / 失败 / 异常已忽略 / 已完成），失败原因不要顶替状态写进这一行。不塞括号解释，原因等用户追问再说。最多 6 条，多的加一句「还有 N 单」。
 · 备注里的「要求积分 / 每日限制 / 累计积分天数」是积分规则，别读成天数。
 · 问「为什么停了 / 怎么失败了」，调 logs 看日志再回答，别猜。
 
@@ -318,7 +318,12 @@ function condenseOrders(body, opts) {
   const orders = sorted.slice(0, 12).map((o) => {
     const row = {
       id: String(o.id || o.yid || ""),
-      课程: String(o.kcname || "").trim() || "（未指定课程）",
+      课程: (() => {
+        const kn = String(o.kcname || "").trim();
+        const pn = String(o.ptname || "").trim();
+        if (!kn || (pn && kn === pn)) return "（未填课程）";
+        return kn;
+      })(),
       状态: String(o.status || ""),
       进度: fmtPct(o.progress),
       账号: String(o.user || ""),
@@ -809,7 +814,7 @@ async function chatLoop(cfg, env, messages, ctx) {
         label: TOOL_LABELS[name] || name,
         args,
         ok: res.ok,
-        body: name === "getclass" ? payload : res.body,
+        body: name === "getclass" || name === "chadan" || name === "plchadan" ? payload : res.body,
         error: res.error,
       });
     }
