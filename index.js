@@ -334,7 +334,7 @@ function condenseOrders(body, opts) {
     const recent = arr.slice()
       .sort((a, b) => rk(a) - rk(b) || String(b.createTime || "").localeCompare(String(a.createTime || "")))
       .slice(0, 8).map(orderRow)
-      .map((o) => (o.原因 ? { id: o.id, line: orderLine(o), 原因: o.原因 } : { id: o.id, line: orderLine(o) }));
+      .map((o) => ({ ...o, line: orderLine(o) }));
     return {
       scope: "today", date: today, total: 0, recent,
       note: scope === "day"
@@ -376,9 +376,9 @@ function condenseOrders(body, opts) {
   })).sort((a, b) => b.单数 - a.单数);
 
   let orders = sorted.slice(0, 12).map(orderRow);
-  /* today 模式只给 id 和拼好的行，模型没有别的字段可拼，格式就不会漂 */
+  /* 附一份拼好的 line 给模型照抄；结构化字段保留给前端渲染卡片 */
   if (scope === "today" || scope === "day") {
-    orders = orders.map((o) => (o.原因 ? { id: o.id, line: orderLine(o), 原因: o.原因 } : { id: o.id, line: orderLine(o) }));
+    orders = orders.map((o) => ({ ...o, line: orderLine(o) }));
   }
 
   let note;
