@@ -17,11 +17,11 @@ const COOKIE_NAME = "nandu_token";
 const MAX_TOOL_ROUNDS = 5;
 
 const DEFAULT_MAPPING = {
-  account: "username",
-  password: "password",
-  classid: "classid",
+  account: "user",
+  password: "pass",
+  classid: "platform",
   quantity: "shuliang",
-  remark: "beizhu",
+  remark: "remarks",
   phone: "phone",
   orderid: "id",
 };
@@ -41,13 +41,15 @@ const TOOLS = [
     name: "get", description: "查询某课程对应的代码（做题/观看码）。",
     parameters: { type: "object", properties: { classid: { type: "string", description: "课程ID" }, username: { type: "string", description: "平台账号" } } } } },
   { type: "function", function: {
-    name: "add", description: "提交订单，会真实扣费。只有用户明确同意后才能调用。",
+    name: "add", description: "提交订单，会真实扣费。只有用户明确同意后才能调用。classid 填 getclass 返回的 cid（平台内部叫 platform），kcname 填该课程的 name，两个都是必填，少一个上游会拒单。",
     parameters: { type: "object", properties: {
-      username: { type: "string", description: "平台下单账号" },
+      username: { type: "string", description: "平台下单账号（手机号或学号）" },
       password: { type: "string", description: "账号密码，用户没给就不传" },
-      classid: { type: "string", description: "课程ID" },
+      classid: { type: "string", description: "课程商品ID，即 getclass 返回的 cid" },
+      kcname: { type: "string", description: "课程名称，即 getclass 返回的 name，必填" },
+      kcid: { type: "string", description: "平台内的课程编码，用户提供才传" },
       shuliang: { type: "string", description: "数量，默认1" },
-      beizhu: { type: "string", description: "备注" } }, required: ["username", "classid"] } } },
+      beizhu: { type: "string", description: "备注" } }, required: ["username", "classid", "kcname"] } } },
   { type: "function", function: {
     name: "chadan", description: "查询订单进度。传 id 查单条，传 username 查该账号全部订单。",
     parameters: { type: "object", properties: { id: { type: "string", description: "订单ID" }, username: { type: "string", description: "平台账号" } } } } },
@@ -76,9 +78,10 @@ const CHAT_SYSTEM = `你是「Kiss」下单助手的操作员，用中文回答�
 可用工具：查余额、查课程列表、查代码、提交订单、查进度、补刷、改密码、暂停订单、改备注、看日志、批量查单。
 
 规则（必须遵守）：
-1. 下单需要「账号 + 课程ID」两项。缺任何一项就追问，不要猜、不要编。
+1. 下单需要「平台账号 + 密码 + 课程ID」三项。缺任何一项就追问，不要猜、不要编。密码只能由用户提供，绝不自己造。
 2. 用户只说了课程名、没说课程ID时，先调 getclass 查列表，把匹配到的课程名和价格列出来让用户确认。
 2.1 getclass 必须传 keyword（从用户话里提取平台名或课程名，如「学习通」「智慧树」）。不传只会返回分类概览，拿不到 cid。匹配结果多时，按「全包 / 只视频 / 只考试 / 只作业」分组给用户挑，不要只列第一条。
+2.2 调 add 时，classid 和 kcname 必须一起传，都取自 getclass 同一行（cid 和 name）。少传 kcname 上游会以「参数course不能为空」拒单。
 3. 涉及写操作（下单/补刷/改密码/暂停/改备注），直接调用工具即可——系统会自动弹确认框给用户二次确认。你只需用一句话说明你要做什么。
 4. 余额、价格、订单号、进度这些信息，只能用工具返回的真实值，绝对不要凭空编造。
 5. 工具返回失败时，把返回的 msg 原样告诉用户，并给一句下一步建议。
@@ -241,6 +244,30 @@ async function loadCfg(env) {
 async function nanduCall(act, params, cfg, env) {
   if (!act) return { ok: false, error: "缺少 act 参数" };
   if (!cfg.uid || !cfg.key) return { ok: false, error: "请先配置 UID 和 API Key" };
+
+  // 平台下单接口的字段名和工具参数不一样：user / pass / platform(课程ID) / kcid / kcname
+  if (act === "add") {
+    const s = { ...(params || {}) };
+    const m = {};
+    const put = (k, v) => {
+      if (v !== undefined && v !== null && String(v) !== "") m[k] = v;
+    };
+    put("user", s.user || s.username || s.account);
+    put("pass", s.pass || s.password);
+    put("platform", s.platform || s.cid || s.classid);
+    put("kcid", s.kcid);
+    put("kcname", s.kcname || s.course || s.kcmc);
+    // 模型偶尔漏传课程名，从刚才查过的课程缓存里按 cid 反查补上
+    if (!m.kcname && m.platform && CLASS_CACHE.data) {
+      const hit = CLASS_CACHE.data.find((c) => String(c.cid) === String(m.platform));
+      if (hit) m.kcname = hit.name;
+    }
+    put("school", s.school);
+    put("remarks", s.remarks || s.beizhu);
+    put("config", typeof s.config === "string" ? s.config : s.config ? JSON.stringify(s.config) : "");
+    put("city", s.city);
+    params = m;
+  }
 
   const payload = {};
   for (const [k, v] of Object.entries(params || {})) {
