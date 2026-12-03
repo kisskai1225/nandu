@@ -293,7 +293,7 @@ function orderRow(o) {
   const pn = String(o.ptname || "").trim();
   const row = {
     id: String(o.id || o.yid || ""),
-    课程: !kn || (pn && kn === pn) ? "（未填课程）" : kn,
+    课程: !kn || (pn && kn === pn) ? "（未指定课程）" : kn,
     状态: String(o.status || ""),
     进度: fmtPct(o.progress),
     账号: String(o.user || ""),
