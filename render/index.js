@@ -699,12 +699,20 @@ const __worker = {
     if (path === "/api/qcourse" && request.method === "POST") {
       const p = await readJson(request);
       if (!p.account || !p.password) return json({ ok: false, error: "缺少账号或密码" }, 400);
-      const r = await bizCall("/business/order/query-course", {
+      const qp = {
         platform: Number(p.platform) || p.platform,
         school: String(p.school || ""),
         account: String(p.account),
         password: String(p.password),
-      }, p.pt_token);
+      };
+      let r = await bizCall("/business/order/query-course", qp, p.pt_token);
+      // 平台密码结尾的英文句点是刷课平台的，不是学习通的。
+      // 学习通密码带点会报「密码错误，账号冻结」，这里自动去掉点再试一次。
+      if (!r.ok && qp.password.endsWith(".")) {
+        const alt = await bizCall("/business/order/query-course",
+          { ...qp, password: qp.password.slice(0, -1) }, p.pt_token);
+        if (alt.ok) r = alt;
+      }
       if (!r.ok) return json(r);
       const d = r.body && r.body.data;
       const arr = Array.isArray(d) ? d : d && Array.isArray(d.courses) ? d.courses : [];
