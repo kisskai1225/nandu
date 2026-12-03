@@ -1,0 +1,586 @@
+// 本文件由 generate.py 生成，别手改；改 worker.template.js 和 chat.html
+const CHAT_HTML = "<!doctype html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"UTF-8\" />\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" />\n<meta name=\"theme-color\" content=\"#f5f7fa\" />\n<meta name=\"apple-mobile-web-app-capable\" content=\"yes\" />\n<meta name=\"apple-mobile-web-app-status-bar-style\" content=\"default\" />\n<meta name=\"mobile-web-app-capable\" content=\"yes\" />\n<title>丸子助手</title>\n<style>\n  :root{\n    --bg:#f5f7fa; --card:#fff; --line:#e6ecf4; --text:#1f2b3d; --sub:#6b7c93;\n    --accent:#2992ff; --accent-soft:#eaf4ff; --ok:#0aa06e; --warn:#c98700; --err:#e04a4a;\n    --radius:14px; --shadow:0 1px 2px rgba(16,42,80,.04), 0 8px 24px rgba(16,42,80,.06);\n  }\n  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}\n  html,body{height:100%}\n  body{\n    margin:0;background:var(--bg);color:var(--text);display:flex;flex-direction:column;\n    font:15px/1.65 -apple-system,BlinkMacSystemFont,\"Segoe UI\",\"PingFang SC\",\"Hiragino Sans GB\",\"Microsoft YaHei\",sans-serif;\n  }\n  button{font-family:inherit;cursor:pointer}\n\n  .top{\n    flex:none;display:flex;align-items:center;gap:10px;height:56px;padding:0 16px;\n    background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:10;\n  }\n  .logo{width:28px;height:28px;border-radius:9px;background:linear-gradient(135deg,#2992ff,#6bb8ff);flex:none}\n  .brand{font-weight:650;font-size:15px;white-space:nowrap}\n  .spacer{flex:1}\n  .pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:12px;background:#f2f5f9;color:var(--sub);white-space:nowrap}\n  .pill i{width:6px;height:6px;border-radius:50%;background:#b9c6d6;display:block}\n  .pill.on{background:#e8f8f1;color:#0a7f59}.pill.on i{background:var(--ok)}\n  .pill.off{background:#fdeeee;color:#b93c3c}.pill.off i{background:var(--err)}\n  .iconbtn{border:1px solid var(--line);background:#fff;border-radius:9px;height:32px;padding:0 10px;font-size:13px;color:var(--text);white-space:nowrap}\n  .iconbtn:hover{border-color:#c9d8ea}\n\n  .chat{flex:1;overflow-y:auto;padding:18px 16px 130px;scroll-behavior:smooth}\n  .inner{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:14px}\n\n  .welcome{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px;box-shadow:var(--shadow)}\n  .welcome h1{margin:0 0 6px;font-size:17px}\n  .welcome p{margin:0;color:var(--sub);font-size:13px;line-height:1.7}\n  .qp{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}\n  .qp button{border:1px dashed #cfdcec;background:#fbfdff;color:var(--text);border-radius:999px;padding:7px 13px;font-size:13px}\n  .qp button:hover{border-color:var(--accent);color:var(--accent)}\n\n  .row{display:flex;gap:10px;max-width:100%}\n  .row.me{justify-content:flex-end}\n  .avatar{width:28px;height:28px;border-radius:9px;background:linear-gradient(135deg,#2992ff,#6bb8ff);flex:none;margin-top:2px}\n  .bubble{background:#fff;border:1px solid var(--line);border-radius:14px;padding:11px 14px;box-shadow:var(--shadow);white-space:pre-wrap;word-break:break-word;max-width:calc(100% - 40px)}\n  .me .bubble{background:var(--accent);color:#fff;border-color:var(--accent);border-bottom-right-radius:5px}\n  .bot .bubble{border-bottom-left-radius:5px}\n\n  .step{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--sub);padding-left:38px}\n  .step b{font-weight:500;color:var(--text)}\n  .step details summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:6px}\n  .step details summary::-webkit-details-marker{display:none}\n  .step pre{background:#0f1a2b;color:#cfe1f7;border-radius:10px;padding:10px;font:11.5px/1.6 \"SF Mono\",Consolas,monospace;overflow:auto;max-height:200px;white-space:pre-wrap;word-break:break-all;margin:8px 0 0}\n  .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);flex:none}\n  .dot.bad{background:var(--err)}\n\n  .pending{border:1px solid #ffdca8;background:#fffbf2;border-radius:14px;padding:14px;margin-left:38px}\n  .pending h4{margin:0 0 4px;font-size:14px;color:#8a5a00}\n  .pending .desc{font-size:12.5px;color:#96703a;margin-bottom:10px}\n  .pending .kv{display:flex;justify-content:space-between;gap:12px;font-size:13px;padding:5px 0;border-bottom:1px dashed #f0e2c6}\n  .pending .kv:last-of-type{border-bottom:0}\n  .pending .kv span:first-child{color:var(--sub)}\n  .pending .acts{display:flex;gap:10px;margin-top:12px}\n  .btn{border:1px solid var(--line);background:#fff;border-radius:10px;padding:9px 16px;font-size:13.5px}\n  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}\n  .btn.danger{background:#e04a4a;border-color:#e04a4a;color:#fff;font-weight:600}\n  .btn:disabled{opacity:.5;cursor:not-allowed}\n\n  .composer{\n    position:fixed;left:0;right:0;bottom:0;background:linear-gradient(180deg,rgba(245,247,250,0),var(--bg) 28%);\n    padding:14px 16px calc(14px + env(safe-area-inset-bottom));z-index:9;\n  }\n  .box{max-width:760px;margin:0 auto;background:#fff;border:1px solid var(--line);border-radius:16px;\n       box-shadow:0 8px 28px rgba(16,42,80,.10);padding:8px 8px 8px 14px;display:flex;gap:8px;align-items:flex-end}\n  textarea{flex:1;border:0;outline:none;resize:none;font:inherit;line-height:1.6;max-height:130px;padding:8px 0;background:transparent}\n  .send{border:0;background:var(--accent);color:#fff;border-radius:11px;width:40px;height:40px;font-size:16px;flex:none}\n  .send:disabled{opacity:.45}\n  .tip{max-width:760px;margin:6px auto 0;text-align:center;font-size:11.5px;color:#9aabc0}\n\n  .modal{position:fixed;inset:0;background:rgba(15,26,43,.42);display:none;align-items:center;justify-content:center;padding:16px;z-index:50}\n  .modal.open{display:flex}\n  .modal .panel{background:#fff;border-radius:16px;width:100%;max-width:560px;max-height:88vh;overflow:auto;padding:20px}\n  .modal h3{margin:0 0 4px;font-size:16px}\n  .modal .sub{color:var(--sub);font-size:12.5px;margin-bottom:14px}\n  label.f{display:block;margin-top:12px}\n  label.f span{display:block;font-size:12px;color:var(--sub);margin-bottom:5px}\n  input{width:100%;border:1px solid var(--line);border-radius:9px;padding:10px 12px;font:inherit;outline:none;background:#fbfdff}\n  input:focus{border-color:var(--accent);background:#fff}\n  .foot{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}\n  .note{margin-top:12px;font-size:12px;color:var(--sub);line-height:1.7;background:#f7fafd;border:1px solid var(--line);border-radius:10px;padding:10px 12px}\n  .errbox{border:1px solid #ffd2d2;background:#fff5f5;color:#b13232;border-radius:10px;padding:10px 12px;font-size:13px;margin-top:12px}\n  .grow{flex:1}\n  @media(max-width:600px){\n    .top{padding:0 12px;gap:8px}\n    .brand{font-size:14px}\n    .chat{padding:14px 12px 124px}\n    .composer{padding:12px 12px calc(12px + env(safe-area-inset-bottom))}\n    .step{padding-left:0}\n    .pending{margin-left:0}\n    .pill{font-size:11px;padding:3px 8px}\n    .iconbtn{font-size:12px;padding:0 8px}\n    #pill{display:none}\n    #btnReset{padding:0 7px}\n  }\n</style>\n</head>\n<body>\n<div class=\"top\">\n  <span class=\"logo\"></span>\n  <span class=\"brand\">丸子助手</span>\n  <span class=\"pill\" id=\"pill\"><i></i>未配置</span>\n  <span class=\"spacer\"></span>\n  <button class=\"iconbtn\" id=\"btnReset\" title=\"清空对话，重新开始\">新对话</button>\n  <button class=\"iconbtn\" id=\"btnSet\">设置</button>\n</div>\n\n<div class=\"chat\" id=\"chat\">\n  <div class=\"inner\" id=\"inner\">\n    <div class=\"welcome\" id=\"welcome\">\n      <h1>直接说你要办的事</h1>\n      <p>我能查余额、找课程、下单、查进度、改备注、补刷、暂停。涉及下单这类会扣钱的操作，执行前一定先让你确认。</p>\n      <div class=\"qp\">\n        <button>查一下余额</button>\n        <button>看看有哪些课可以下单</button>\n        <button>帮 13800138000 下单高等数学 2 份</button>\n        <button>查订单 12345 的进度</button>\n      </div>\n    </div>\n  </div>\n</div>\n\n<div class=\"composer\">\n  <div class=\"box\">\n    <textarea id=\"input\" rows=\"1\" placeholder=\"说一句话，比如：给 13800138000 下 2 份高数\"></textarea>\n    <button class=\"send\" id=\"send\">↑</button>\n  </div>\n  <div class=\"tip\">Enter 发送 · Shift + Enter 换行</div>\n</div>\n\n<div class=\"modal\" id=\"modal\">\n  <div class=\"panel\">\n    <h3>设置</h3>\n    <div class=\"sub\">配置保存在本机服务端，不会上传。</div>\n    <label class=\"f\"><span>UID</span><input id=\"s_uid\" placeholder=\"如 2472\" /></label>\n    <label class=\"f\"><span>平台 API Key（留空不修改）</span><input id=\"s_key\" type=\"password\" placeholder=\"留空则保持不变\" /></label>\n    <label class=\"f\"><span>模型 Base URL</span><input id=\"s_base\" placeholder=\"https://open.bigmodel.cn/api/paas/v4\" /></label>\n    <label class=\"f\"><span>模型名称</span><input id=\"s_model\" placeholder=\"glm-5.3-flash\" /></label>\n    <label class=\"f\"><span>模型 API Key（留空不修改）</span><input id=\"s_llm\" type=\"password\" placeholder=\"智谱开放平台 Key\" /></label>\n    <div id=\"setMsg\"></div>\n    <div class=\"note\">悬浮提示：平台 Key 用于下单接口，模型 Key 用于对话。两个都要填，助手才能干活。</div>\n    <div class=\"foot\">\n      <button class=\"btn\" onclick=\"closeModal()\">取消</button>\n      <button class=\"btn\" id=\"btnTest\">测试</button>\n      <button class=\"btn primary\" id=\"btnSave\">保存</button>\n    </div>\n  </div>\n</div>\n\n<script>\nconst $ = (id) => document.getElementById(id);\nlet CFG = {uid:\"\", has_key:false, has_llm_key:false, model:\"glm-5.3-flash\", llm_base:\"https://open.bigmodel.cn/api/paas/v4\"};\nlet MSGS = [];          // 发给后端的原始消息\nlet BUSY = false;\nlet PENDING = null;\nlet NEED_TOKEN = false;\nconst IS_FILE = location.protocol === \"file:\";\n\n/* 口令验证成功后服务端会下发 Cookie，这里把地址栏里的 ?t= 抹掉，避免口令留在历史记录里。\n   不能用服务端 3xx 跳转——阿里云函数计算的默认域名禁止外部重定向。 */\nif (location.search) {\n  try { history.replaceState(null, \"\", location.pathname); } catch (e) {}\n}\n\nconst esc = (s) => String(s ?? \"\").replace(/[&<>\"]/g, c => ({\"&\":\"&amp;\",\"<\":\"&lt;\",\">\":\"&gt;\",'\"':\"&quot;\"}[c]));\n\nfunction showFileHint(){\n  if ($(\"fileHint\")) return;\n  const d = document.createElement(\"div\");\n  d.id = \"fileHint\";\n  d.className = \"errbox\";\n  d.style.marginBottom = \"4px\";\n  d.innerHTML = \"<b>你现在打开的是文件，不是网址</b><br>\"\n    + \"手机上跑不了服务，保存和下单都会失败。<br><br>\"\n    + \"正确做法：在<b>电脑</b>上双击启动脚本，手机连<b>同一个 WiFi</b>，\"\n    + \"然后在手机浏览器里输入启动窗口打印的「手机访问」地址（形如 <b>http://192.168.x.x:8765/?t=…</b>）。\";\n  $(\"inner\").prepend(d);\n}\n\nfunction showTokenHint(){\n  if ($(\"tokenHint\")) return;\n  const d = document.createElement(\"div\");\n  d.id = \"tokenHint\";\n  d.className = \"errbox\";\n  d.style.marginBottom = \"4px\";\n  d.innerHTML = \"<b>这台设备还没有访问权限</b><br>电脑上的启动窗口里有一行「手机访问」地址，用那个地址（带 <span style=\\\"font-family:Consolas,monospace\\\">?t=…</span>）打开一次，这个浏览器就会记住 30 天。\";\n  $(\"inner\").prepend(d);\n}\n\nasync function loadCfg(){\n  if (IS_FILE){ showFileHint(); return; }\n  try{\n    const r = await fetch(\"/api/config\", {cache:\"no-store\"});\n    if (r.status === 401){ NEED_TOKEN = true; showTokenHint(); return; }\n    CFG = await r.json();\n    NEED_TOKEN = false;\n    const h = $(\"tokenHint\"); if (h) h.remove();\n  }catch(e){}\n  const ok = CFG.has_key && CFG.has_llm_key;\n  const p = $(\"pill\");\n  if (ok){ p.className=\"pill on\"; p.innerHTML=\"<i></i>\"+esc(CFG.model); }\n  else { p.className=\"pill off\"; p.innerHTML=\"<i></i>待配置\"; }\n}\nloadCfg();\n\n/* ---------- 渲染 ---------- */\nfunction addUser(text){\n  const el = document.createElement(\"div\");\n  el.className = \"row me\";\n  el.innerHTML = `<div class=\"bubble\">${esc(text)}</div>`;\n  $(\"inner\").appendChild(el);\n  scrollDown();\n  return el;\n}\nfunction addBot(text){\n  const el = document.createElement(\"div\");\n  el.className = \"row bot\";\n  el.innerHTML = `<span class=\"avatar\"></span><div class=\"bubble\">${esc(text)}</div>`;\n  $(\"inner\").appendChild(el);\n  scrollDown();\n  return el;\n}\nfunction addStep(label, ok, body){\n  const el = document.createElement(\"div\");\n  el.className = \"step\";\n  const json = typeof body === \"string\" ? body : JSON.stringify(body, null, 2);\n  el.innerHTML = `<details><summary><span class=\"dot ${ok?\"\":\"bad\"}\"></span>调用 <b>${esc(label)}</b> · ${ok?\"成功\":\"失败\"}</summary>\n    <pre>${esc(json ?? \"\")}</pre></details>`;\n  $(\"inner\").appendChild(el);\n  scrollDown();\n}\nfunction addTyping(){\n  const el = document.createElement(\"div\");\n  el.className = \"row bot\"; el.id = \"typing\";\n  el.innerHTML = `<span class=\"avatar\"></span><div class=\"bubble\" style=\"color:#9aabc0\">正在处理…</div>`;\n  $(\"inner\").appendChild(el);\n  scrollDown();\n  return el;\n}\nfunction scrollDown(){ const c=$(\"chat\"); c.scrollTop = c.scrollHeight; }\n\nfunction renderPending(p){\n  clearPending();\n  PENDING = p;\n  const keys = {username:\"账号\", password:\"密码\", classid:\"课程ID\", shuliang:\"数量\", beizhu:\"备注\", id:\"订单ID\", oid:\"订单ID\", pwd:\"新密码\", ids:\"订单ID列表\"};\n  const rows = Object.entries(p.args || {}).filter(([k,v])=>v!==\"\"&&v!=null).map(([k,v]) =>\n    `<div class=\"kv\"><span>${esc(keys[k]||k)}</span><b>${esc(v)}</b></div>`).join(\"\") || `<div class=\"kv\"><span>参数</span><b>无</b></div>`;\n  const el = document.createElement(\"div\");\n  el.className = \"pending\"; el.id = \"pending\";\n  el.innerHTML = `<h4>需要你确认：${esc(p.label)}</h4>\n    <div class=\"desc\">确认后立即提交，可能产生费用或改变订单状态。</div>\n    ${rows}\n    <div class=\"acts\">\n      <button class=\"btn\" id=\"pNo\">取消</button>\n      <button class=\"btn danger\" id=\"pYes\">确认执行</button>\n    </div>`;\n  $(\"inner\").appendChild(el);\n  $(\"pNo\").onclick = () => confirmAction(false);\n  $(\"pYes\").onclick = () => confirmAction(true);\n  scrollDown();\n}\nfunction clearPending(){\n  const el = $(\"pending\");\n  if (el) el.remove();\n  PENDING = null;\n}\n\n/* ---------- 交互 ---------- */\n/* 历史太长会让每次请求的 token 暴涨，按 user 边界裁掉最早的部分。\n   必须从 user 开始切，否则会留下没有归属的 tool 回执。 */\nfunction trimMsgs(){\n  const MAX = 40;\n  if (MSGS.length <= MAX) return;\n  let start = MSGS.length - MAX;\n  while (start < MSGS.length && MSGS[start].role !== \"user\") start++;\n  MSGS = MSGS.slice(start);\n}\n\nasync function callApi(url, body, ms){\n  const ctrl = new AbortController();\n  const timer = setTimeout(() => ctrl.abort(), ms);\n  try{\n    const r = await fetch(url, {method:\"POST\", headers:{\"Content-Type\":\"application/json\"},\n      body: JSON.stringify(body), signal: ctrl.signal});\n    if (r.status === 401){\n      NEED_TOKEN = true; showTokenHint();\n      throw new Error(\"缺少访问口令\");\n    }\n    return await r.json();\n  } finally { clearTimeout(timer); }\n}\n\nasync function send(text){\n  if (BUSY || !text.trim()) return;\n  if (IS_FILE){\n    addBot(\"这是本地文件，没有服务可以连，发不出去。请按顶部红框里的方式，用网址打开。\");\n    return;\n  }\n  // 有未处理的确认卡时继续发消息，会让历史里出现「有 tool_call 但无回执」的残缺序列，\n  // 模型侧直接 400，且卡片会变成点不动的僵尸。\n  if (PENDING){\n    addBot(\"上面还有一张操作确认卡没处理，先点「确认执行」或「取消」，再来跟我说话。\");\n    return;\n  }\n  const w = $(\"welcome\"); if (w) w.remove();\n  BUSY = true; $(\"send\").disabled = true;\n\n  addUser(text);\n  MSGS.push({role:\"user\", content:text});\n  trimMsgs();\n  $(\"input\").value = \"\"; autoGrow();\n\n  const typing = addTyping();\n  try{\n    // 工具调用可能连续跑几轮，给 150 秒；超时明确告知，而不是让用户干等\n    const j = await callApi(\"/api/chat\", {messages: MSGS}, 150000);\n    typing.remove();\n    if (!j.ok){ MSGS.pop(); addBot(j.error || \"出错了\"); return; }\n    MSGS = j.messages;\n    (j.trace || []).forEach(t => addStep(t.label || t.name, !!t.ok, t.body ?? t.error));\n    const last = [...MSGS].reverse().find(m => m.role === \"assistant\" && m.content && !m.tool_calls);\n    if (last && last.content) addBot(last.content);\n    if (j.exhausted) addBot(\"我连着查了好几步还没得出结论。把需求说得再具体一点，或者拆成两步问，比如先问「有哪些课」再问「下单」。\");\n    if (j.pending) renderPending(j.pending);\n  }catch(e){\n    typing.remove();\n    MSGS.pop();\n    if (NEED_TOKEN) { /* 顶部已提示口令，不再刷屏 */ }\n    else if (e.name === \"AbortError\") addBot(\"模型那边太久没回（超过 150 秒），已中断。稍后重试，或者把问题拆小一点。\");\n    else addBot(\"请求失败：\" + e.message);\n  } finally {\n    BUSY = false; $(\"send\").disabled = false;\n    loadCfg();\n  }\n}\n\nasync function confirmAction(approve){\n  if (!PENDING || BUSY) return;\n  const p = PENDING;\n  BUSY = true;\n  document.querySelectorAll(\"#pending .btn\").forEach(b => b.disabled = true);\n  clearPending();\n  const typing = addTyping();\n  try{\n    const j = await callApi(\"/api/chat/confirm\", {messages: MSGS, pending: p, approve}, 150000);\n    typing.remove();\n    if (!j.ok){\n      addBot((j.error || \"执行失败\") + \"\\n\\n这张卡已经作废，结果不确定。先别重复操作，用「查进度」确认一下订单状态。\");\n      return;\n    }\n    MSGS = j.messages;\n    addStep(p.label + (approve ? \"（已确认）\" : \"（已取消）\"), approve ? !!j.executed?.result?.ok : false, j.executed?.result?.body ?? j.executed?.result?.error);\n    (j.trace || []).forEach(t => addStep(t.label || t.name, !!t.ok, t.body ?? t.error));\n    const last = [...MSGS].reverse().find(m => m.role === \"assistant\" && m.content && !m.tool_calls);\n    if (last && last.content) addBot(last.content);\n    if (j.exhausted) addBot(\"工具调用步数到上限了。换个说法或拆成两步再问。\");\n    if (j.pending) renderPending(j.pending);\n  }catch(e){\n    typing.remove();\n    if (NEED_TOKEN) { /* 顶部已提示口令，不再刷屏 */ }\n    else if (e.name === \"AbortError\") addBot(\"确认请求超时（150 秒）。下单接口可能已经执行，先别重复点，用「查进度」核对订单状态。\");\n    else addBot(\"执行结果未知（网络或服务异常）：\" + e.message + \"\\n\\n先别重复点，用「查进度」确认订单状态。\");\n  } finally {\n    BUSY = false;\n    loadCfg();\n  }\n}\n\n$(\"send\").onclick = () => send($(\"input\").value);\n$(\"input\").addEventListener(\"keydown\", e => {\n  // 中文输入法选词时按 Enter 也会触发 keydown，不加这两个判断会误发半截拼音\n  if (e.key === \"Enter\" && !e.shiftKey && !e.isComposing && e.keyCode !== 229){\n    e.preventDefault(); send($(\"input\").value);\n  }\n});\nfunction autoGrow(){\n  const t = $(\"input\"); t.style.height = \"auto\";\n  t.style.height = Math.min(t.scrollHeight, 130) + \"px\";\n}\n$(\"input\").addEventListener(\"input\", autoGrow);\n\n/* 输入框长高时同步底部留白，否则会盖住最后一条消息 */\nconst composerEl = document.querySelector(\".composer\");\nfunction syncPad(){\n  $(\"chat\").style.paddingBottom = (composerEl.offsetHeight + 20) + \"px\";\n}\nif (window.ResizeObserver) new ResizeObserver(syncPad).observe(composerEl);\nwindow.addEventListener(\"resize\", syncPad);\ndocument.querySelectorAll(\".qp button\").forEach(b => b.onclick = () => { $(\"input\").value = b.textContent; autoGrow(); $(\"input\").focus(); });\n\n/* 历史一旦被弄脏（例如某次响应残缺），后面怎么问都会 400，必须能一键重开 */\nconst WELCOME_HTML = $(\"welcome\").outerHTML;\nfunction bindQuick(){\n  document.querySelectorAll(\".qp button\").forEach(b => b.onclick = () => {\n    $(\"input\").value = b.textContent; autoGrow(); $(\"input\").focus();\n  });\n}\nfunction resetChat(){\n  MSGS = []; PENDING = null;\n  $(\"inner\").innerHTML = WELCOME_HTML;\n  bindQuick();\n  $(\"input\").value = \"\"; autoGrow(); $(\"input\").focus();\n  loadCfg();\n}\n$(\"btnReset\").onclick = resetChat;\n\n/* ---------- 设置 ---------- */\nfunction openModal(){\n  $(\"s_uid\").value = CFG.uid || \"\";\n  $(\"s_key\").value = \"\"; $(\"s_llm\").value = \"\";\n  $(\"s_base\").value = CFG.llm_base || \"https://open.bigmodel.cn/api/paas/v4\";\n  $(\"s_model\").value = CFG.model || \"glm-5.3-flash\";\n  $(\"setMsg\").innerHTML = CFG.readonly\n    ? `<div class=\"note\" style=\"margin-top:12px\">这个部署的配置写在服务器环境变量里（UID / KEY / LLM_KEY），页面上改不了。要改请到 Cloudflare 后台的 Variables，保存后重新部署。</div>`\n    : \"\";\n  $(\"modal\").classList.add(\"open\");\n}\nfunction closeModal(){ $(\"modal\").classList.remove(\"open\"); }\n$(\"btnSet\").onclick = openModal;\n\nasync function saveCfg(silent){\n  if (IS_FILE){\n    $(\"setMsg\").innerHTML = `<div class=\"errbox\"><b>这是本地文件，没有服务，存不了。</b><br>手机上请用电脑启动后打印的「手机访问」地址打开，电脑上请用 http://127.0.0.1:8765。</div>`;\n    return false;\n  }\n  if (CFG.readonly){\n    $(\"setMsg\").innerHTML = `<div class=\"errbox\">这个部署的配置写在服务器环境变量里，页面上改不了。到 Cloudflare 后台的 Variables 里改 UID / KEY / LLM_KEY，保存后重新部署。</div>`;\n    return false;\n  }\n  const payload = {uid:$(\"s_uid\").value.trim(), key:$(\"s_key\").value.trim(),\n    llm_base:$(\"s_base\").value.trim(), model:$(\"s_model\").value.trim(), llm_key:$(\"s_llm\").value.trim()};\n  let r;\n  try{\n    r = await fetch(\"/api/config\", {method:\"POST\", headers:{\"Content-Type\":\"application/json\"}, body: JSON.stringify(payload)});\n  }catch(e){\n    $(\"setMsg\").innerHTML = `<div class=\"errbox\">连不上服务：${esc(e.message)}<br>确认电脑上的启动窗口还开着，并且手机和电脑连的是同一个 WiFi。</div>`;\n    return false;\n  }\n  if (r.status === 401){\n    NEED_TOKEN = true; showTokenHint();\n    $(\"setMsg\").innerHTML = `<div class=\"errbox\">这台设备没有访问口令，保存不了。请用电脑启动窗口打印的「手机访问」地址打开一次。</div>`;\n    return false;\n  }\n  if (!r.ok){\n    $(\"setMsg\").innerHTML = `<div class=\"errbox\">保存失败（HTTP ${r.status}），请确认服务还在运行。</div>`;\n    return false;\n  }\n  try{ CFG = await r.json(); }\n  catch(e){ $(\"setMsg\").innerHTML = `<div class=\"errbox\">保存返回内容异常，请检查服务日志。</div>`; return false; }\n  $(\"setMsg\").innerHTML = `<div class=\"note\" style=\"margin-top:12px\">已保存</div>`;\n  loadCfg();\n  if (!silent) setTimeout(closeModal, 600);\n  return true;\n}\n$(\"btnSave\").onclick = () => saveCfg(false);\n$(\"btnTest\").onclick = async () => {\n  if (!(await saveCfg(true))) return;\n  const box = $(\"setMsg\");\n  box.innerHTML = `<div class=\"note\" style=\"margin-top:12px\">正在测试…</div>`;\n  try{\n    const r = await fetch(\"/api/chat\", {method:\"POST\", headers:{\"Content-Type\":\"application/json\"},\n      body: JSON.stringify({messages:[{role:\"user\", content:\"查一下余额\"}]})});\n    const j = await r.json();\n    if (!j.ok){ box.innerHTML = `<div class=\"errbox\">${esc(j.error)}</div>`; return; }\n    const last = [...(j.messages||[])].reverse().find(m => m.role === \"assistant\" && m.content);\n    box.innerHTML = `<div class=\"note\" style=\"margin-top:12px;color:#0a6e4f;background:#f2fdf8;border-color:#bfe8d6\">\n      连接成功。助手回复：${esc((last && last.content) || \"（无内容）\")}</div>`;\n  }catch(e){ box.innerHTML = `<div class=\"errbox\">${esc(e.message)}</div>`; }\n};\n$(\"modal\").addEventListener(\"click\", e => { if (e.target === $(\"modal\")) closeModal(); });\nautoGrow();\nsyncPad();\n</script>\n</body>\n</html>\n";
+
+/**
+ * 丸子下单助手 · Cloudflare Workers 版
+ *
+ * 和本地 Python 版功能一致：对话式查余额/查课程/下单/查进度，
+ * 写操作先弹确认卡；接口 Key 只存在 Worker 环境变量或 KV 里，不下发浏览器。
+ *
+ * 必填环境变量：ACCESS_TOKEN（访问口令）、UID、KEY（平台接口）
+ * 选填：LLM_KEY、LLM_BASE、MODEL
+ * 想要"在页面上改配置"，再绑一个 KV，变量名 CONFIG。
+ */
+
+const API_URL = "https://nanduwk.com/api.php";
+const COOKIE_NAME = "nandu_token";
+const MAX_TOOL_ROUNDS = 5;
+
+const DEFAULT_MAPPING = {
+  account: "username",
+  password: "password",
+  classid: "classid",
+  quantity: "shuliang",
+  remark: "beizhu",
+  phone: "phone",
+  orderid: "id",
+};
+
+const WRITE_TOOLS = new Set(["add", "budan", "xgmm", "pause", "beizhu"]);
+
+const TOOL_LABELS = {
+  money: "查余额", getclass: "查课程", get: "查代码", add: "提交订单",
+  chadan: "查进度", budan: "补刷", xgmm: "改密码", pause: "暂停订单",
+  beizhu: "改备注", logs: "订单日志", plchadan: "批量查单",
+};
+
+const TOOLS = [
+  { type: "function", function: { name: "money", description: "查询账户余额。", parameters: { type: "object", properties: {} } } },
+  { type: "function", function: { name: "getclass", description: "获取可下单的课程/商品列表，含 classid、名称、价格。下单前若 classid 不确定必须先调用它。", parameters: { type: "object", properties: {} } } },
+  { type: "function", function: {
+    name: "get", description: "查询某课程对应的代码（做题/观看码）。",
+    parameters: { type: "object", properties: { classid: { type: "string", description: "课程ID" }, username: { type: "string", description: "平台账号" } } } } },
+  { type: "function", function: {
+    name: "add", description: "提交订单，会真实扣费。只有用户明确同意后才能调用。",
+    parameters: { type: "object", properties: {
+      username: { type: "string", description: "平台下单账号" },
+      password: { type: "string", description: "账号密码，用户没给就不传" },
+      classid: { type: "string", description: "课程ID" },
+      shuliang: { type: "string", description: "数量，默认1" },
+      beizhu: { type: "string", description: "备注" } }, required: ["username", "classid"] } } },
+  { type: "function", function: {
+    name: "chadan", description: "查询订单进度。传 id 查单条，传 username 查该账号全部订单。",
+    parameters: { type: "object", properties: { id: { type: "string", description: "订单ID" }, username: { type: "string", description: "平台账号" } } } } },
+  { type: "function", function: {
+    name: "budan", description: "对已有订单补刷（写操作）。",
+    parameters: { type: "object", properties: { id: { type: "string", description: "订单ID" } }, required: ["id"] } } },
+  { type: "function", function: {
+    name: "xgmm", description: "修改订单对应的平台账号密码（写操作）。",
+    parameters: { type: "object", properties: { oid: { type: "string", description: "订单ID" }, pwd: { type: "string", description: "新密码" } }, required: ["oid", "pwd"] } } },
+  { type: "function", function: {
+    name: "pause", description: "暂停订单（写操作）。",
+    parameters: { type: "object", properties: { id: { type: "string", description: "订单ID" } }, required: ["id"] } } },
+  { type: "function", function: {
+    name: "beizhu", description: "修改订单备注（写操作）。",
+    parameters: { type: "object", properties: { id: { type: "string", description: "订单ID" }, beizhu: { type: "string", description: "新备注" } }, required: ["id", "beizhu"] } } },
+  { type: "function", function: {
+    name: "logs", description: "查看某个订单的日志。",
+    parameters: { type: "object", properties: { id: { type: "string", description: "订单ID" } }, required: ["id"] } } },
+  { type: "function", function: {
+    name: "plchadan", description: "批量查询多个订单。",
+    parameters: { type: "object", properties: { ids: { type: "string", description: "订单ID，多个用英文逗号分隔" }, username: { type: "string", description: "平台账号" } } } } },
+];
+
+const CHAT_SYSTEM = `你是「丸子」下单助手的操作员，用中文回答，语气简洁自然，像一个熟练的客服。
+
+可用工具：查余额、查课程列表、查代码、提交订单、查进度、补刷、改密码、暂停订单、改备注、看日志、批量查单。
+
+规则（必须遵守）：
+1. 下单需要「账号 + 课程ID」两项。缺任何一项就追问，不要猜、不要编。
+2. 用户只说了课程名、没说课程ID时，先调 getclass 查列表，把匹配到的课程名和价格列出来让用户确认。
+3. 涉及写操作（下单/补刷/改密码/暂停/改备注），直接调用工具即可——系统会自动弹确认框给用户二次确认。你只需用一句话说明你要做什么。
+4. 余额、价格、订单号、进度这些信息，只能用工具返回的真实值，绝对不要凭空编造。
+5. 工具返回失败时，把返回的 msg 原样告诉用户，并给一句下一步建议。
+6. 不要输出 JSON 原文，用日常语言讲结论；必要时用短列表。
+7. 不知道的事情就说不知道，不要假装查到了。`;
+
+/* ---------------- 基础工具 ---------------- */
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
+  });
+}
+
+function page(text, extra) {
+  return new Response(text, {
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      // 阿里云函数计算的默认域名会给响应补 content-disposition: attachment，
+      // 浏览器看到就变成下载文件。显式声明 inline 覆盖掉。
+      "Content-Disposition": "inline",
+      "Cache-Control": "no-store",
+      ...(extra || {}),
+    },
+  });
+}
+
+function readCookie(req, name) {
+  const raw = req.headers.get("Cookie") || "";
+  for (const part of raw.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx < 0) continue;
+    if (part.slice(0, idx).trim() === name) return part.slice(idx + 1).trim();
+  }
+  return "";
+}
+
+function mask(v) {
+  if (!v) return "";
+  if (v.length <= 8) return "*".repeat(v.length);
+  return v.slice(0, 4) + "*".repeat(v.length - 8) + v.slice(-4);
+}
+
+async function readJson(req) {
+  try {
+    const body = await req.json();
+    return body && typeof body === "object" ? body : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+async function sha256(text) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/* ---------------- 配置 ---------------- */
+
+async function loadCfg(env) {
+  const base = {
+    uid: String(env.UID || ""),
+    key: String(env.KEY || ""),
+    llm_base: String(env.LLM_BASE || "https://open.bigmodel.cn/api/paas/v4"),
+    llm_key: String(env.LLM_KEY || ""),
+    model: String(env.MODEL || "glm-5.3-flash"),
+    mapping: { ...DEFAULT_MAPPING },
+  };
+  if (!env.CONFIG) return base;
+  try {
+    const saved = await env.CONFIG.get("cfg", "json");
+    if (saved && typeof saved === "object") {
+      return {
+        ...base,
+        ...saved,
+        mapping: { ...DEFAULT_MAPPING, ...(saved.mapping || {}) },
+      };
+    }
+  } catch (e) {
+    // KV 读失败就当没有，用环境变量兜底
+  }
+  return base;
+}
+
+/* ---------------- 平台接口 ---------------- */
+
+async function nanduCall(act, params, cfg, env) {
+  if (!act) return { ok: false, error: "缺少 act 参数" };
+  if (!cfg.uid || !cfg.key) return { ok: false, error: "请先配置 UID 和 API Key" };
+
+  const payload = {};
+  for (const [k, v] of Object.entries(params || {})) {
+    if (v === undefined || v === null || v === "") continue;
+    payload[String(k)] = String(v);
+  }
+
+  // 幂等：只在成功时记录，失败不污染后续重试
+  let idemKey = "";
+  if (act === "add") {
+    const norm = JSON.stringify(Object.keys(payload).sort().map((k) => [k, payload[k]]));
+    idemKey = await sha256(norm);
+    if (env.CONFIG) {
+      try {
+        const hit = await env.CONFIG.get("idem:" + idemKey, "json");
+        if (hit) {
+          return { ok: true, deduped: true, body: hit.body, note: "60 秒内同样的下单请求已提交过，本次没有重复扣费" };
+        }
+      } catch (e) {}
+    }
+  }
+
+  const form = new URLSearchParams();
+  form.set("act", act);
+  form.set("uid", cfg.uid);
+  form.set("key", cfg.key);
+  for (const [k, v] of Object.entries(payload)) form.set(k, v);
+
+  let resp;
+  try {
+    resp = await fetch(API_URL, {
+      method: "POST",
+      body: form,
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    });
+  } catch (e) {
+    return { ok: false, error: "请求失败：" + (e.message || e) };
+  }
+
+  const text = await resp.text();
+  let parsed = null;
+  try {
+    parsed = JSON.parse(text);
+  } catch (e) {}
+
+  let ok = false;
+  if (parsed && typeof parsed === "object") {
+    const code = String(parsed.code ?? "").trim();
+    if (code) {
+      ok = code === "1" || code === "0";
+    } else {
+      const msg = String(parsed.msg || "");
+      const bad = ["失败", "错误", "不足", "无效", "不存在", "不能为空", "未登录", "过期", "无权"];
+      ok = resp.ok && !bad.some((w) => msg.includes(w));
+    }
+  } else {
+    ok = resp.ok;
+  }
+
+  if (act === "add" && ok && idemKey && env.CONFIG) {
+    try {
+      await env.CONFIG.put("idem:" + idemKey, JSON.stringify({ body: parsed ?? text }), { expirationTtl: 60 });
+    } catch (e) {}
+  }
+
+  return {
+    ok,
+    http: resp.status,
+    request: { act, uid: cfg.uid, key: mask(cfg.key), ...payload },
+    body: parsed ?? text,
+  };
+}
+
+/* ---------------- 模型 ---------------- */
+
+async function llmChat(cfg, messages, tools) {
+  if (!cfg.llm_key) throw new Error("还没有配置模型 API Key");
+  const url = String(cfg.llm_base).replace(/\/+$/, "") + "/chat/completions";
+  const body = {
+    model: cfg.model || "glm-5.3-flash",
+    messages,
+    temperature: 0.3,
+    stream: false,
+  };
+  if (tools) {
+    body.tools = tools;
+    body.tool_choice = "auto";
+  }
+  const resp = await fetch(url, {
+    method: "POST",
+    headers: { Authorization: "Bearer " + cfg.llm_key, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!resp.ok) {
+    const t = (await resp.text()).slice(0, 300);
+    throw new Error(`模型接口返回 ${resp.status}：${t}`);
+  }
+  const data = await resp.json();
+  const msg = data.choices[0].message;
+  const out = { role: "assistant", content: msg.content || "" };
+  if (msg.tool_calls && msg.tool_calls.length) out.tool_calls = msg.tool_calls;
+  return out;
+}
+
+async function chatLoop(cfg, env, messages) {
+  const trace = [];
+  for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+    const msg = await llmChat(cfg, [{ role: "system", content: CHAT_SYSTEM }, ...messages], TOOLS);
+    messages.push(msg);
+    const calls = msg.tool_calls || [];
+    if (!calls.length) return { messages, pending: null, trace, exhausted: false };
+
+    let pending = null;
+    for (let i = 0; i < calls.length; i++) {
+      const call = calls[i];
+      const name = (call.function && call.function.name) || "";
+      let args = {};
+      try {
+        args = JSON.parse((call.function && call.function.arguments) || "{}");
+      } catch (e) {}
+
+      if (WRITE_TOOLS.has(name)) {
+        pending = { call_id: call.id, name, label: TOOL_LABELS[name] || name, args };
+        // 本条及后续调用补占位回执，保证 tool_calls 全部有回应
+        for (let j = i; j < calls.length; j++) {
+          messages.push({
+            role: "tool",
+            tool_call_id: calls[j].id,
+            content: JSON.stringify({ ok: false, pending: true, note: "该操作需要用户确认，尚未执行" }),
+          });
+        }
+        break;
+      }
+
+      const res = await nanduCall(name, args, cfg, env);
+      messages.push({
+        role: "tool",
+        tool_call_id: call.id,
+        content: JSON.stringify(res).slice(0, 4000),
+      });
+      trace.push({
+        name,
+        label: TOOL_LABELS[name] || name,
+        args,
+        ok: res.ok,
+        body: res.body,
+        error: res.error,
+      });
+    }
+    if (pending) return { messages, pending, trace, exhausted: false };
+  }
+  return { messages, pending: null, trace, exhausted: true };
+}
+
+/* ---------------- 路由 ---------------- */
+
+const __worker = {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    const want = String(env.ACCESS_TOKEN || "").trim();
+
+    if (path === "/" || path === "/index.html") {
+      const t = url.searchParams.get("t") || "";
+      if (want && t && t === want) {
+        // 不用 3xx 跳转：阿里云函数计算的默认域名禁止外部重定向。
+        // 直接 200 返回页面，同时下发 Cookie，前端脚本自己把 ?t= 从地址栏抹掉。
+        return page(CHAT_HTML, {
+          "Set-Cookie": `${COOKIE_NAME}=${want}; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax`,
+        });
+      }
+      return page(CHAT_HTML);
+    }
+
+    // 云端不需要表单页，直接回对话页
+    if (path === "/form") {
+      return new Response(null, { status: 302, headers: { Location: "/" } });
+    }
+
+    if (!path.startsWith("/api/")) {
+      return new Response("Not Found", { status: 404 });
+    }
+
+    // 所有接口都要口令
+    if (want) {
+      const supplied = url.searchParams.get("t") || readCookie(request, COOKIE_NAME) || "";
+      if (supplied !== want) {
+        return json({ ok: false, need_token: true, error: "需要访问口令：请用带 ?t= 的地址打开" }, 401);
+      }
+    }
+
+    const cfg = await loadCfg(env);
+
+    if (path === "/api/config" && request.method === "GET") {
+      return json({
+        uid: cfg.uid,
+        key_masked: mask(cfg.key),
+        has_key: !!cfg.key,
+        llm_base: cfg.llm_base,
+        llm_key_masked: mask(cfg.llm_key),
+        has_llm_key: !!cfg.llm_key,
+        model: cfg.model,
+        mapping: cfg.mapping,
+        readonly: !env.CONFIG,
+        warn: want ? "" : "没有设置 ACCESS_TOKEN，任何人拿到网址都能用你的账号下单，务必去后台补上",
+      });
+    }
+
+    if (path === "/api/config" && request.method === "POST") {
+      if (!env.CONFIG) {
+        return json(
+          {
+            ok: false,
+            error: "这个部署没有绑定 KV 存储，配置改不了。请在 Cloudflare 后台的 Variables 里改 UID / KEY / LLM_KEY，然后重新部署。",
+          },
+          400
+        );
+      }
+      const p = await readJson(request);
+      const saved = (await env.CONFIG.get("cfg", "json")) || {};
+      for (const f of ["uid", "llm_base", "model"]) {
+        if (p[f]) saved[f] = String(p[f]).trim();
+      }
+      for (const f of ["key", "llm_key"]) {
+        const v = String(p[f] || "").trim();
+        if (v) saved[f] = v;
+      }
+      if (p.mapping && typeof p.mapping === "object") {
+        saved.mapping = { ...(saved.mapping || {}), ...p.mapping };
+      }
+      await env.CONFIG.put("cfg", JSON.stringify(saved));
+      return json({
+        uid: saved.uid || cfg.uid,
+        key_masked: mask(saved.key || cfg.key),
+        has_key: !!(saved.key || cfg.key),
+        llm_base: saved.llm_base || cfg.llm_base,
+        llm_key_masked: mask(saved.llm_key || cfg.llm_key),
+        has_llm_key: !!(saved.llm_key || cfg.llm_key),
+        model: saved.model || cfg.model,
+        mapping: { ...DEFAULT_MAPPING, ...(saved.mapping || {}) },
+        readonly: false,
+      });
+    }
+
+    if (path === "/api/call" && request.method === "POST") {
+      const p = await readJson(request);
+      const result = await nanduCall(String(p.act || "").trim(), p.params || {}, cfg, env);
+      if (result.error) return json(result, 400);
+      return json(result);
+    }
+
+    if (path === "/api/chat" && request.method === "POST") {
+      const p = await readJson(request);
+      const msgs = Array.isArray(p.messages) ? p.messages : [];
+      if (!msgs.length) return json({ ok: false, error: "没有对话内容" }, 400);
+      try {
+        const r = await chatLoop(cfg, env, [...msgs]);
+        return json({ ok: true, messages: r.messages, pending: r.pending, trace: r.trace, exhausted: r.exhausted });
+      } catch (e) {
+        return json({ ok: false, error: String(e.message || e) }, 502);
+      }
+    }
+
+    if (path === "/api/chat/confirm" && request.method === "POST") {
+      const p = await readJson(request);
+      const msgs = Array.isArray(p.messages) ? [...p.messages] : [];
+      const pending = p.pending || {};
+      const approve = !!p.approve;
+      const name = pending.name;
+      const args = pending.args || {};
+      const cid = pending.call_id;
+
+      if (!name || !cid) return json({ ok: false, error: "待确认的操作无效" }, 400);
+      if (!WRITE_TOOLS.has(name)) return json({ ok: false, error: "该操作不需要确认，已拒绝" }, 400);
+
+      let matched = false;
+      for (const m of msgs) {
+        if (m.role === "assistant") {
+          for (const c of m.tool_calls || []) {
+            if (c.id === cid && (c.function || {}).name === name) matched = true;
+          }
+        }
+      }
+      if (!matched) return json({ ok: false, error: "找不到对应的待确认操作，请重新发起" }, 400);
+
+      const res = approve
+        ? await nanduCall(name, args, cfg, env)
+        : { ok: false, cancelled: true, error: "用户取消了这个操作，不要重复提交，改为询问用户下一步" };
+
+      let replaced = false;
+      for (let i = msgs.length - 1; i >= 0; i--) {
+        const m = msgs[i];
+        if (m.role === "tool" && m.tool_call_id === cid) {
+          m.content = JSON.stringify(res).slice(0, 4000);
+          replaced = true;
+          break;
+        }
+      }
+      if (!replaced) {
+        msgs.push({ role: "tool", tool_call_id: cid, content: JSON.stringify(res).slice(0, 4000) });
+      }
+
+      try {
+        const r = await chatLoop(cfg, env, msgs);
+        return json({
+          ok: true,
+          messages: r.messages,
+          pending: r.pending,
+          trace: r.trace,
+          exhausted: r.exhausted,
+          executed: { name, approve, result: res },
+        });
+      } catch (e) {
+        return json({ ok: false, error: String(e.message || e) }, 502);
+      }
+    }
+
+    if (path === "/api/net") {
+      return json({ port: 0, ips: [], urls: [url.origin] });
+    }
+
+    return json({ ok: false, error: "接口不存在" }, 404);
+  },
+};
+
+
+/* ============================================================
+ * 阿里云函数计算（FC）适配层
+ * 入口：index.handler
+ * 环境变量：UID / KEY / ACCESS_TOKEN / LLM_KEY / LLM_BASE / MODEL
+ * ============================================================ */
+
+function buildEnv() {
+  return {
+    UID: process.env.UID || "",
+    KEY: process.env.KEY || "",
+    ACCESS_TOKEN: process.env.ACCESS_TOKEN || "",
+    LLM_KEY: process.env.LLM_KEY || "",
+    LLM_BASE: process.env.LLM_BASE || "https://open.bigmodel.cn/api/paas/v4",
+    MODEL: process.env.MODEL || "glm-5.3-flash",
+    CONFIG: null, // 没有 KV，配置只读，改环境变量
+  };
+}
+
+function collectHeaders(req) {
+  const h = new Headers();
+  for (const k of Object.keys(req.headers || {})) {
+    const v = req.headers[k];
+    if (v == null) continue;
+    if (k.toLowerCase() === "host") continue; // 用真实 host 重建
+    if (Array.isArray(v)) v.forEach((x) => h.append(k, String(x)));
+    else h.set(k, String(v));
+  }
+  const host = req.headers["host"] || req.headers[":authority"] || "localhost";
+  h.set("host", host);
+  return h;
+}
+
+function readRaw(req) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    let done = false;
+    const finish = () => { if (!done) { done = true; resolve(Buffer.concat(chunks)); } };
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", finish);
+    req.on("error", finish);
+    setTimeout(finish, 800); // FC 若已消费流，这里不会再有数据
+  });
+}
+
+async function pickBody(req) {
+  if (req.method === "GET" || req.method === "HEAD") return undefined;
+  if (req.body !== undefined && req.body !== null) {
+    if (Buffer.isBuffer(req.body)) return req.body.length ? req.body : undefined;
+    if (typeof req.body === "string") return req.body ? req.body : undefined;
+    if (typeof req.body === "object") {
+      return Object.keys(req.body).length ? JSON.stringify(req.body) : undefined;
+    }
+  }
+  const raw = await readRaw(req);
+  return raw.length ? raw : undefined;
+}
+
+exports.handler = async function (req, res, context) {
+  try {
+    const proto = req.headers["x-forwarded-proto"] || "https";
+    const host = req.headers["host"] || req.headers[":authority"] || "localhost";
+    const rawUrl = req.originalUrl || req.url || "/";
+    const url = new URL(rawUrl, proto + "://" + host);
+
+    const body = await pickBody(req);
+    const init = { method: req.method, headers: collectHeaders(req), redirect: "manual" };
+    if (body !== undefined) init.body = body;
+
+    const r = await __worker.fetch(new Request(url.toString(), init), buildEnv());
+
+    res.statusCode = r.status;
+    r.headers.forEach((v, k) => {
+      if (k.toLowerCase() === "set-cookie") return;
+      try { res.setHeader(k, v); } catch (e) {}
+    });
+    let cookies = [];
+    if (typeof r.headers.getSetCookie === "function") cookies = r.headers.getSetCookie();
+    else { const sc = r.headers.get("set-cookie"); if (sc) cookies = [sc]; }
+    if (cookies.length) {
+      try { res.setHeader("set-cookie", cookies); } catch (e) {}
+    }
+
+    const buf = Buffer.from(await r.arrayBuffer());
+    res.end(buf);
+  } catch (e) {
+    res.statusCode = 500;
+    res.setHeader("content-type", "application/json; charset=utf-8");
+    res.end(JSON.stringify({ ok: false, error: "适配层异常：" + (e && e.message ? e.message : String(e)) }));
+  }
+};
