@@ -287,6 +287,24 @@ function bjToday() {
 /* 展示顺序：越需要处理的越靠前 */
 const STATUS_ORDER = ["进行中", "队列中", "待处理", "已暂停", "失败", "异常已忽略", "已完成"];
 
+/* 单条订单裁成模型能直接念的一行 */
+function orderRow(o) {
+  const kn = String(o.kcname || "").trim();
+  const pn = String(o.ptname || "").trim();
+  const row = {
+    id: String(o.id || o.yid || ""),
+    课程: !kn || (pn && kn === pn) ? "（未填课程）" : kn,
+    状态: String(o.status || ""),
+    进度: fmtPct(o.progress),
+    账号: String(o.user || ""),
+    项目: pn,
+    下单: String(o.createTime || ""),
+  };
+  const remark = parseRemark(o.remarks);
+  if (remark["原因"]) row.原因 = remark["原因"];
+  return row;
+}
+
 function condenseOrders(body, opts) {
   const scope = (opts && opts.scope) || "";
   const d = body && body.data;
@@ -295,14 +313,18 @@ function condenseOrders(body, opts) {
 
   const today = bjToday();
   const list = scope === "today" ? arr.filter((o) => String(o.createTime || "").slice(0, 10) === today) : arr;
+  const byTime = (a) => a.slice().sort((x, y) => String(y.createTime || "").localeCompare(String(x.createTime || "")));
+
+  /* 刚过零点时「今天」必然是空的，顺手带上最近几单，模型就不用再查一遍 */
   if (!list.length) {
+    const recent = byTime(arr).slice(0, 8).map(orderRow);
     return {
-      scope: "today", date: today, total: 0, orders: [],
-      note: "今天这个账号名下一个订单都没有。如果用户问的是「今天一共下了几单」，需要查全部账号，见下。",
+      scope: "today", date: today, total: 0, recent,
+      note: "今天还没有下单。recent 是最近几单（多半是昨天深夜的）。直接说「今天还没下，最近这几单是昨天几点的」，别说成今天下的，也别追问。",
     };
   }
 
-  const sorted = list.slice().sort((a, b) => String(b.createTime || "").localeCompare(String(a.createTime || "")));
+  const sorted = byTime(list);
 
   const count = {};
   for (const o of list) {
@@ -315,25 +337,7 @@ function condenseOrders(body, opts) {
 
   const accounts = [...new Set(list.map((o) => String(o.user || "").trim()).filter(Boolean))];
 
-  const orders = sorted.slice(0, 12).map((o) => {
-    const row = {
-      id: String(o.id || o.yid || ""),
-      课程: (() => {
-        const kn = String(o.kcname || "").trim();
-        const pn = String(o.ptname || "").trim();
-        if (!kn || (pn && kn === pn)) return "（未填课程）";
-        return kn;
-      })(),
-      状态: String(o.status || ""),
-      进度: fmtPct(o.progress),
-      账号: String(o.user || ""),
-      项目: String(o.ptname || ""),
-      下单: String(o.createTime || ""),
-    };
-    const remark = parseRemark(o.remarks);
-    if (remark["原因"]) row.原因 = remark["原因"];
-    return row;
-  });
+  const orders = sorted.slice(0, 12).map(orderRow);
 
   let note;
   if (scope === "today") {
