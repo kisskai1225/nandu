@@ -447,6 +447,52 @@ async function nanduCall(act, params, cfg, env) {
   };
 }
 
+/* 平台后台接口（查课 / 批量下单）：需要后台登录 Token，存在环境变量 PT_TOKEN 里 */
+async function bizCall(env, pathname2, payload, tokenIn) {
+  if (tokenIn) PT_SESSION.token = String(tokenIn);
+  // 内存没有就回 KV 捞上次登录的 token，避免实例重启后逼用户重新填验证码
+  if (!PT_SESSION.token) {
+    const saved = await kvGet(env, "pt_token");
+    if (saved) { PT_SESSION.token = saved; PT_SESSION.at = Date.now(); }
+  }
+  if (!PT_SESSION.token) await ensureLogin(env);
+  const token = String(PT_SESSION.token || env.PT_TOKEN || "").trim();
+  if (!token) return { ok: false, no_token: true, need_login: true, error: "还没登录平台后台" };
+  let r;
+  try {
+    r = await fetch("https://nanduwk.com" + pathname2, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: JSON.stringify(payload),
+    });
+  } catch (e) {
+    return { ok: false, error: "连不上平台：" + String(e.message || e) };
+  }
+  let j = null;
+  try {
+    j = await r.json();
+  } catch (e) {}
+  if (!j) return { ok: false, error: "平台返回异常（HTTP " + r.status + "）" };
+  if (j.status === 401 || /未登录|过期|重新登录/.test(String(j.msg || ""))) {
+    PT_SESSION.token = "";
+    await kvDel(env, "pt_token");
+    if (await ensureLogin(env)) {
+      try {
+        const r2 = await fetch("https://nanduwk.com" + pathname2, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + PT_SESSION.token },
+          body: JSON.stringify(payload),
+        });
+        const j2 = await r2.json();
+        if (j2 && j2.success !== false) return { ok: true, body: j2 };
+        return { ok: false, body: j2, error: (j2 && j2.msg) || "平台返回失败" };
+      } catch (e) {}
+    }
+    return { ok: false, need_login: true, error: "登录已失效，需要重新登录平台" };
+  }
+  return { ok: j.success !== false, body: j };
+}
+
 /* ---------------- 模型 ---------------- */
 
 async function toolCourses(args, env) {
@@ -456,9 +502,9 @@ async function toolCourses(args, env) {
   if (!platform) return { ok: false, error: "缺少项目 cid（platform），先用 getclass 查项目" };
   if (!account || !password) return { ok: false, error: "查课程需要平台账号和密码" };
   const qp = { platform, school: String(args.school || ""), account, password };
-  let r = await bizCall("/business/order/query-course", qp, args.pt_token);
+  let r = await bizCall(env, "/business/order/query-course", qp, args.pt_token);
   if (!r.ok && password.endsWith(".")) {
-    const alt = await bizCall("/business/order/query-course", { ...qp, password: password.slice(0, -1) }, args.pt_token);
+    const alt = await bizCall(env, "/business/order/query-course", { ...qp, password: password.slice(0, -1) }, args.pt_token);
     if (alt.ok) r = alt;
   }
   const d = r.ok && r.body && r.body.data;
@@ -662,51 +708,6 @@ const __worker = {
       });
     }
 
-    /* 平台后台接口（查课 / 批量下单）：需要后台登录 Token，存在环境变量 PT_TOKEN 里 */
-    async function bizCall(pathname2, payload, tokenIn) {
-      if (tokenIn) PT_SESSION.token = String(tokenIn);
-      // 内存没有就回 KV 捞上次登录的 token，避免实例重启后逼用户重新填验证码
-      if (!PT_SESSION.token) {
-        const saved = await kvGet(env, "pt_token");
-        if (saved) { PT_SESSION.token = saved; PT_SESSION.at = Date.now(); }
-      }
-      if (!PT_SESSION.token) await ensureLogin(env);
-      const token = String(PT_SESSION.token || env.PT_TOKEN || "").trim();
-      if (!token) return { ok: false, no_token: true, need_login: true, error: "还没登录平台后台" };
-      let r;
-      try {
-        r = await fetch("https://nanduwk.com" + pathname2, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-          body: JSON.stringify(payload),
-        });
-      } catch (e) {
-        return { ok: false, error: "连不上平台：" + String(e.message || e) };
-      }
-      let j = null;
-      try {
-        j = await r.json();
-      } catch (e) {}
-      if (!j) return { ok: false, error: "平台返回异常（HTTP " + r.status + "）" };
-      if (j.status === 401 || /未登录|过期|重新登录/.test(String(j.msg || ""))) {
-        PT_SESSION.token = "";
-        await kvDel(env, "pt_token");
-        if (await ensureLogin(env)) {
-          try {
-            const r2 = await fetch("https://nanduwk.com" + pathname2, {
-              method: "POST",
-              headers: { "Content-Type": "application/json", Authorization: "Bearer " + PT_SESSION.token },
-              body: JSON.stringify(payload),
-            });
-            const j2 = await r2.json();
-            if (j2 && j2.success !== false) return { ok: true, body: j2 };
-            return { ok: false, body: j2, error: (j2 && j2.msg) || "平台返回失败" };
-          } catch (e) {}
-        }
-        return { ok: false, need_login: true, error: "登录已失效，需要重新登录平台" };
-      }
-      return { ok: j.success !== false, body: j };
-    }
 
     if (path === "/api/ptcaptcha") {
       const r = await ptCaptcha();
@@ -747,11 +748,11 @@ const __worker = {
         account: String(p.account),
         password: String(p.password),
       };
-      let r = await bizCall("/business/order/query-course", qp, p.pt_token);
+      let r = await bizCall(env, "/business/order/query-course", qp, p.pt_token);
       // 平台密码结尾的英文句点是刷课平台的，不是学习通的。
       // 学习通密码带点会报「密码错误，账号冻结」，这里自动去掉点再试一次。
       if (!r.ok && qp.password.endsWith(".")) {
-        const alt = await bizCall("/business/order/query-course",
+        const alt = await bizCall(env, "/business/order/query-course",
           { ...qp, password: qp.password.slice(0, -1) }, p.pt_token);
         if (alt.ok) r = alt;
       }
@@ -768,7 +769,7 @@ const __worker = {
       const p = await readJson(request);
       const courses = Array.isArray(p.courses) ? p.courses : [];
       if (!courses.length) return json({ ok: false, error: "没有选课" }, 400);
-      const r = await bizCall("/business/order/batch-course", {
+      const r = await bizCall(env, "/business/order/batch-course", {
         platform: Number(p.platform) || p.platform,
         school: String(p.school || ""),
         account: String(p.account),
