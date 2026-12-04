@@ -46,7 +46,7 @@ const TOOL_LABELS = {
 
 const TOOLS = [
   { type: "function", function: { name: "money", description: "查询账户余额。", parameters: { type: "object", properties: {} } } },
-  { type: "function", function: { name: "getclass", description: "查询某个平台下的「项目」——也就是带价格的服务包/渠道，例如「【1号】学习通(积分课) ¥0.5」。传 keyword=平台名（学习通 / 智慧树 / 国开）返回该平台项目，按「全包 / 视频课件 / 作业 / 考试」分组，每组给最便宜的 3 个渠道和 cid。传 keyword=具体渠道/项目名（如「狗尚」「米兰」「1号」「全包」）走精确搜索，返回这个名字下全部档位（mode=exact），要一条条列出来别只报三个。不传 keyword 返回可刷平台总览。注意：这里返回的是项目，不是课程。", parameters: { type: "object", properties: { keyword: { type: "string", description: "平台名关键词，如 学习通 / 智慧树 / 超星 / 国开" } } } } },
+  { type: "function", function: { name: "getclass", description: "查询某个平台下的「项目」——也就是带价格的服务包/渠道，例如「【1号】学习通(积分课) ¥0.5」。传 keyword=平台名（学习通 / 智慧树 / 国开）返回该平台项目，按「全包 / 视频课件 / 作业 / 考试」分组，每组给最便宜的 3 个渠道和 cid。keyword 支持复合词（如「学习通全包」= 学习通的全包档位）。传 keyword=具体渠道/项目名（如「狗尚」「米兰」「1号」「全包」）走精确搜索，返回这个名字下全部档位（mode=exact），要一条条列出来别只报三个。matched=0 时返回 suggestions（相近词+命中数）：用其中 matched 最高的 keyword 重查一次再回答，别直接说没有。不传 keyword 返回可刷平台总览。注意：这里返回的是项目，不是课程。", parameters: { type: "object", properties: { keyword: { type: "string", description: "平台名关键词，如 学习通 / 智慧树 / 超星 / 国开；可带条件如「学习通全包」" } } } } },
   { type: "function", function: { name: "courses", description: "查询某个项目下、某个平台账号里能刷的「课程」，例如「高等数学」「形势与政策 I+Ⅲ+Ⅴ（2026秋）」。返回课程 id 和课程名。需要 platform（项目的 cid）、account、password。这是查课程，不是查项目。", parameters: { type: "object", properties: { platform: { type: "string", description: "项目 cid，取自 getclass 返回的 options[].cid" }, account: { type: "string", description: "平台账号（手机号或学号）" }, password: { type: "string", description: "平台密码" }, school: { type: "string", description: "学校全称，渠道要求时填" } }, required: ["platform", "account", "password"] } } },
   { type: "function", function: {
     name: "get", description: "查询某课程对应的代码（做题/观看码）。",
@@ -117,6 +117,7 @@ const CHAT_SYSTEM = `你是「Kiss」下单助手的操作员。用户是来刷�
 1. 不知道平台：调 getclass 不传 keyword，把能刷的平台列给他挑。
 2. 平台定了：调 getclass 传 keyword=平台名，返回 mode=full、这个平台的全部项目按服务类型分组。用户问「有哪些项目 / 全部项目 / 检索一下 / 都有什么」：按分组把名字和价格一条条列出来（每组最多 30 个，超了说「这类还有 N 个」），别只报最便宜那三条。用户只是想下单、没问全部：才按每组最便宜的报，说明还有更贵的。
 2b. 用户报了具体渠道 / 项目名（狗尚、米兰、1号、全包、积分课这种），或问「XX 有哪些档位 / XX 都多少钱 / 搜下 XX」：调 getclass 传这个 kw，返回 mode=exact，把 options 里每条的 channel / name / price 都列出来（不问就不砍到 3 个），并说「这是精确搜索的全部档位」。
+2c. matched=0 且带 suggestions：先别回话，用 suggestions 里 matched 最高的 keyword 再调一次 getclass；查到了当正常结果答，并顺带说「按 XX 帮你找的」。全部 suggestions 都查不到才告诉用户没有。
 3. 他选好项目、给了账号密码：调 courses(platform=项目cid, account, password) 列出这个账号能刷的课。别拿课程名去项目库里搜。
 4. 四要素齐了（项目 + 账号 + 密码 + 课程）直接调 add：classid 填项目 cid，kcname 填课程名。系统会自动弹确认卡，你**不要再问一遍「确认吗」**。调之前那一句必须写全「项目名 + 单价 + 账号 + 课程名」，因为确认卡上只有参数，用户靠这句话判断要不要点确认。
 5. 缺哪个问哪个。密码只能用户给，不能猜、不能编。
@@ -229,16 +230,91 @@ function channelOf(name) {
   return m ? m[0] : "";
 }
 
-/* 关键词展开：用户说「超星」要能匹配到「学习通」，说「知到」要能匹配到「智慧树」 */
-function expandKeyword(kw) {
-  const k = String(kw || "").trim().toLowerCase();
-  if (!k) return [];
-  for (const [, als] of PLATFORM_ALIASES) {
-    if (als.some((a) => a.toLowerCase().includes(k) || k.includes(a.toLowerCase()))) {
-      return als.map((a) => a.toLowerCase());
+/* 关键词解析：把「学习通全包」「超星 视频」这类复合词拆成 平台别名(OR) + 其余条件(AND)。
+   之前整串丢给别名展开，「全包」直接被吞，用户想筛档位却拿到整个平台的全量项目。 */
+function splitKeyword(kw) {
+  const k = String(kw || "").trim().toLowerCase().replace(/\s+/g, "");
+  if (!k) return { or: [], and: [], platform: "" };
+  /* 整串就是平台名/别名 → 平台查询 */
+  for (const [p, als] of PLATFORM_ALIASES) {
+    for (const a of als) {
+      if (a.toLowerCase() === k) return { or: als.map((x) => x.toLowerCase()), and: [], platform: p };
     }
   }
-  return [k];
+  /* 整串里含平台词 → 平台(OR) + 剩余词(AND)，取最长的那个平台词拆 */
+  let best = null, bestLen = 0;
+  for (const [p, als] of PLATFORM_ALIASES) {
+    for (const a of als) {
+      const al = a.toLowerCase();
+      if (k.includes(al) && al.length > bestLen) { best = { als, p, al }; bestLen = al.length; }
+    }
+  }
+  if (best) {
+    const rest = k.split(best.al).join(" ").trim();
+    return { or: best.als.map((x) => x.toLowerCase()), and: rest ? rest.split(/\s+/) : [], platform: best.p };
+  }
+  /* 整串是平台词的一部分（「学习」）→ 当平台名查 */
+  for (const [p, als] of PLATFORM_ALIASES) {
+    for (const a of als) {
+      if (a.toLowerCase().includes(k)) return { or: als.map((x) => x.toLowerCase()), and: [], platform: p };
+    }
+  }
+  return { or: [k], and: [], platform: "" };
+}
+
+/* 编辑距离（带剪枝，只用于几十个候选词的相似度） */
+function editDist(a, b, max) {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = new Array(b.length + 1);
+  for (let j = 0; j <= b.length; j++) prev[j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    const curr = [i];
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j++) {
+      const v = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      curr[j] = v;
+      if (v < rowMin) rowMin = v;
+    }
+    if (rowMin > max) return max + 1;
+    prev = curr;
+  }
+  return prev[b.length];
+}
+
+/* 没搜到时给近似建议：平台别名 + 各渠道【名字】+ 别名×类型词组合，编辑距离或子串关系相似即入围 */
+function suggestKeywords(kw, data, limit) {
+  const k = String(kw || "").trim().toLowerCase().replace(/\s+/g, "");
+  if (!k) return [];
+  const cands = new Set();
+  const aliasWords = [];
+  for (const [, als] of PLATFORM_ALIASES) {
+    for (const a of als) {
+      const w = a.toLowerCase();
+      cands.add(w);
+      aliasWords.push(w);
+    }
+  }
+  for (const c of data) {
+    const m = String(c.name || "").match(/[【\[]([^】\]]{1,12})[】\]]/);
+    if (m) cands.add(m[1].trim().toLowerCase());
+  }
+  /* 平台别名 × 常见类型词的组合候选，兜住「智慧数全包」这种复合错词（错的是平台名不是类型词） */
+  for (const a of aliasWords) {
+    if (a.length < 3) continue;
+    for (const t of ["全包", "仅视频", "单考试", "作业", "考试"]) cands.add(a + t);
+  }
+  const maxD = k.length <= 3 ? 1 : 2;
+  const scored = [];
+  for (const w of cands) {
+    if (w === k || w.length < 2) continue;
+    let d;
+    if (w.includes(k) || k.includes(w)) d = Math.abs(w.length - k.length);
+    else d = editDist(k, w, maxD);
+    if (d <= maxD) scored.push([d, w]);
+  }
+  scored.sort((a, b) => a[0] - b[0] || b[1].length - a[1].length);
+  return scored.slice(0, limit || 3).map(([, w]) => w);
 }
 
 /* 每个渠道的下单格式不一样，有的要「学校 账号 密码」，有的只要「账号 密码」，必须原样告诉用户 */
@@ -436,29 +512,66 @@ function condenseClasses(body, keyword, full) {
     };
   }
 
-  const kws = expandKeyword(kw);
+  const { or, and, platform } = splitKeyword(kw);
+  /* 匹配分两级：名字/分类命中才算真结果；只在说明文字里提到的多半是噪音
+     （比如「高等数学」出现在某考试的说明里、「全包」出现在无关商品的介绍里） */
   const hit = [];
+  let weakHit = 0;
   for (const c of data) {
-    const hay = ((c.name || "") + " " + (c.fenleiname || "") + " " + (c.content || "")).toLowerCase();
-    if (!kws.some((k) => hay.includes(k))) continue;
-    // 「题库采集」「章测收录」这类是配套工具，不是用户要买的服务，除非用户点名要
-    if (/采集|收录|题库|查成绩|查分/.test(c.name || "") && !/采集|收录|题库|查/.test(kw)) continue;
-    hit.push(c);
+    const nl = (String(c.name || "") + " " + String(c.fenleiname || "")).toLowerCase();
+    const cl = String(c.content || "").toLowerCase();
+    const m = (h) => or.some((o) => h.includes(o)) && and.every((a) => h.includes(a));
+    const isTool = /采集|收录|题库|查成绩|查分/.test(String(c.name || "")) && !/采集|收录|题库|查/.test(kw);
+    if (isTool) continue;
+    if (m(nl)) hit.push(c);
+    else if (!and.length && m(cl)) weakHit++;
   }
 
-  /* 平台按「服务类型」卖货，不按课程名卖；用户拿课名来搜必然搜不到，要给明确指引 */
+  const suggest = () => {
+    const words = suggestKeywords(kw, data, 3);
+    const out = [];
+    for (const w of words) {
+      const sk = splitKeyword(w);
+      let n = 0;
+      for (const c of data) {
+        const nl2 = (String(c.name || "") + " " + String(c.fenleiname || "")).toLowerCase();
+        if (sk.or.some((o) => nl2.includes(o)) && sk.and.every((a) => nl2.includes(a))) n++;
+      }
+      if (n > 0) out.push({ keyword: w, matched: n });
+    }
+    return out;
+  };
+
+  /* 什么都没搜到：给近似词建议，让模型换词重查，而不是让用户卡死 */
+  if (!hit.length && !weakHit) {
+    const sug = suggest();
+    return {
+      total: data.length,
+      keyword: kw,
+      matched: 0,
+      suggestions: sug,
+      hint: sug.length
+        ? "商品库里没有「" + kw + "」，但这些相近词查得到：" + sug.map((s) => s.keyword + "（" + s.matched + "个）").join("、") + "。先别回话，用 matched 最高的 keyword 再调一次 getclass，把结果给用户；全都查不到才说没有。"
+        : "商品库里没有「" + kw + "」。平台只按服务类型（全包 / 视频 / 作业 / 考试）卖，不按具体课程名卖。做法：先确认平台，按平台名查档位，再把「" + kw + "」作为课程名在下单时传上去。别跟用户说没有这门课。",
+      groups: [],
+    };
+  }
+
+  /* 只在商品说明文字里出现：不是按这个名字卖的项目，别把它当搜索结果推销 */
   if (!hit.length) {
     return {
       total: data.length,
       keyword: kw,
       matched: 0,
-      hint: "商品库里没有「" + kw + "」。平台只按服务类型（全包 / 视频 / 作业 / 考试）卖，不按具体课程名卖。做法：先确认平台，按平台名查档位，再把「" + kw + "」作为课程名在下单时传上去。别跟用户说没有这门课。",
+      weak_mentioned: weakHit,
+      suggestions: suggest(),
+      hint: "「" + kw + "」只在 " + weakHit + " 个商品的说明文字里出现，不是按这个名字卖的项目，别拿那些商品冒充结果。多半是课程名：先确认平台、按平台名查档位，把「" + kw + "」作为课程名在下单时传上去。",
       groups: [],
     };
   }
 
   /* 精确搜索：用户报的是具体渠道/项目名（狗尚 / 米兰 / 1号 …），把这个名字下的档位全列出来，不分组不砍半 */
-  if (kws.length <= 1) {
+  if (!platform) {
     const sorted = hit.slice().sort((a, b) => (a.price || 0) - (b.price || 0));
     const shown = sorted.slice(0, 30);
     return {
@@ -506,7 +619,7 @@ function condenseClasses(body, keyword, full) {
     matched: hit.length,
     mode: full ? "full" : "grouped",
     hint: full
-      ? "这是「" + kw + "」的全部 " + hit.length + " 个项目，已按服务类型分组、组内按价格从低到高。用户问「有哪些项目 / 全部项目 / 检索」时，按分组把名字和价格一条条列出来（每组最多列 30 个，超了说「这类还有 N 个」），别只报最便宜的三条。format 是下单格式，照着它收信息。下单时 cid 和商品名取自同一行。"
+      ? "这是「" + kw + "」的 " + hit.length + " 个项目" + (and.length ? "（已按「" + and.join(" ") + "」筛过）" : "") + "，已按服务类型分组、组内按价格从低到高。用户问「有哪些项目 / 全部项目 / 检索」时，按分组把名字和价格一条条列出来（每组最多列 30 个，超了说「这类还有 N 个」），别只报最便宜的三条。format 是下单格式，照着它收信息。下单时 cid 和商品名取自同一行。"
       : "同一个东西有多个渠道可选，价格不同。报最前面那个（同类型里最便宜），并说明还有更贵的渠道。format 是这个渠道要求的下单格式，必须照着它收信息（比如要「学校 账号 密码」，就得先问清学校全称）。下单时 cid 和商品名要取自同一行。",
     groups,
   };
