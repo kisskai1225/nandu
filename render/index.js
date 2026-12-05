@@ -1336,7 +1336,7 @@ const __worker = {
         const v = String(p[f] || "").trim();
         if (!v) continue;
         // 手机端粘贴长 Key 常被截断，宁可拒存也不能静默写进一把废 Key
-        if (/\s/.test(v) || v.length < 20) {
+        if (/\s/.test(v) || v.length < 30) {
           return json(
             {
               ok: false,
