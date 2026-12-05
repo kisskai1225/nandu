@@ -655,9 +655,8 @@ async function loadCfg(env) {
     model: String(env.MODEL || "glm-5.3-flash"),
     mapping: { ...DEFAULT_MAPPING },
   };
-  if (!env.CONFIG) return base;
   try {
-    const saved = await env.CONFIG.get("cfg", "json");
+    const saved = await getSavedCfg(env);
     if (saved && typeof saved === "object") {
       return {
         ...base,
@@ -669,6 +668,26 @@ async function loadCfg(env) {
     // KV 读失败就当没有，用环境变量兜底
   }
   return base;
+}
+
+/* 配置存储：优先 Workers 绑定的 KV（env.CONFIG），Render 部署走 CF KV REST（kvGet/kvPut）。
+   有了它，网页「设置」就能直接改 uid / 平台密钥 / 模型配置，不用再动环境变量重新部署。 */
+function hasCfgStore(env) {
+  return !!env.CONFIG || kvReady(env);
+}
+async function getSavedCfg(env) {
+  if (env.CONFIG) return (await env.CONFIG.get("cfg", "json")) || {};
+  if (kvReady(env)) {
+    const raw = await kvGet(env, "cfg");
+    if (!raw) return {};
+    try { return JSON.parse(raw); } catch (e) { return {}; }
+  }
+  return null;
+}
+async function putSavedCfg(env, obj) {
+  const raw = JSON.stringify(obj);
+  if (env.CONFIG) await env.CONFIG.put("cfg", raw);
+  else await kvPut(env, "cfg", raw);
 }
 
 /* ---------------- 平台接口 ---------------- */
@@ -898,6 +917,34 @@ async function toolCourses(args, env) {
   };
 }
 
+/* token 用量统计：内存累计 + KV 持久化（/api/usage 查看） */
+const USAGE = { loaded: false, days: {}, total: { calls: 0, input: 0, output: 0, cached: 0 } };
+function recordUsage(u) {
+  if (!u) return;
+  const inTok = Number(u.prompt_tokens || 0), outTok = Number(u.completion_tokens || 0);
+  const cached = Number((u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens) || 0);
+  if (!inTok && !outTok) return;
+  const d = bjToday();
+  const day = USAGE.days[d] || (USAGE.days[d] = { calls: 0, input: 0, output: 0, cached: 0 });
+  day.calls++; day.input += inTok; day.output += outTok; day.cached += cached;
+  USAGE.total.calls++; USAGE.total.input += inTok; USAGE.total.output += outTok; USAGE.total.cached += cached;
+}
+async function usagePersist(env) {
+  if (!hasCfgStore(env)) return;
+  try { await kvPut(env, "usage", JSON.stringify({ days: USAGE.days, total: USAGE.total })); } catch (e) {}
+}
+async function usageLoad(env) {
+  if (USAGE.loaded || !kvReady(env)) { USAGE.loaded = true; return; }
+  try {
+    const raw = await kvGet(env, "usage");
+    if (raw) {
+      const saved = JSON.parse(raw);
+      if (saved && saved.days) { USAGE.days = saved.days || {}; USAGE.total = saved.total || USAGE.total; }
+    }
+  } catch (e) {}
+  USAGE.loaded = true;
+}
+
 async function llmChat(cfg, messages, tools) {
   if (!cfg.llm_key) throw new Error("还没有配置模型 API Key");
   const url = String(cfg.llm_base).replace(/\/+$/, "") + "/chat/completions";
@@ -921,6 +968,7 @@ async function llmChat(cfg, messages, tools) {
     throw new Error(`模型接口返回 ${resp.status}：${t}`);
   }
   const data = await resp.json();
+  recordUsage(data.usage);
   const msg = data.choices[0].message;
   const out = { role: "assistant", content: msg.content || "" };
   if (msg.tool_calls && msg.tool_calls.length) out.tool_calls = msg.tool_calls;
@@ -1109,13 +1157,13 @@ const __worker = {
         has_llm_key: !!cfg.llm_key,
         model: cfg.model,
         mapping: cfg.mapping,
-        readonly: !env.CONFIG,
+        readonly: !hasCfgStore(env),
         warn: want ? "" : "没有设置 ACCESS_TOKEN，任何人拿到网址都能用你的账号下单，务必去后台补上",
       });
     }
 
     if (path === "/api/config" && request.method === "POST") {
-      if (!env.CONFIG) {
+      if (!hasCfgStore(env)) {
         return json(
           {
             ok: false,
@@ -1125,7 +1173,7 @@ const __worker = {
         );
       }
       const p = await readJson(request);
-      const saved = (await env.CONFIG.get("cfg", "json")) || {};
+      const saved = (await getSavedCfg(env)) || {};
       for (const f of ["uid", "llm_base", "model"]) {
         if (p[f]) saved[f] = String(p[f]).trim();
       }
@@ -1136,7 +1184,7 @@ const __worker = {
       if (p.mapping && typeof p.mapping === "object") {
         saved.mapping = { ...(saved.mapping || {}), ...p.mapping };
       }
-      await env.CONFIG.put("cfg", JSON.stringify(saved));
+      await putSavedCfg(env, saved);
       return json({
         uid: saved.uid || cfg.uid,
         key_masked: mask(saved.key || cfg.key),
@@ -1255,13 +1303,24 @@ const __worker = {
       const p = await readJson(request);
       const msgs = Array.isArray(p.messages) ? p.messages : [];
       if (!msgs.length) return json({ ok: false, error: "没有对话内容" }, 400);
+      await usageLoad(env);
       try {
         const acct = String(p.account || "").trim().slice(0, 40);
         const r = await chatLoop(cfg, env, [...msgs], { account: acct });
+        await usagePersist(env);
         return json({ ok: true, messages: r.messages, pending: r.pending, trace: r.trace, exhausted: r.exhausted });
       } catch (e) {
+        await usagePersist(env);
         return json({ ok: false, error: String(e.message || e) }, 502);
       }
+    }
+
+    /* token 用量查询：今天 / 累计 / 近 14 天明细 */
+    if (path === "/api/usage" && request.method === "GET") {
+      await usageLoad(env);
+      const days = Object.keys(USAGE.days).sort().slice(-14)
+        .map((d) => ({ day: d, ...USAGE.days[d] }));
+      return json({ ok: true, today: USAGE.days[bjToday()] || { calls: 0, input: 0, output: 0, cached: 0 }, total: USAGE.total, days });
     }
 
     if (path === "/api/chat/confirm" && request.method === "POST") {
