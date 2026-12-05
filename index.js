@@ -991,7 +991,9 @@ async function resolvePlatformCid(env, cfg, platform) {
   const opts = [];
   for (const g of (slim && slim.groups) || []) for (const o of g.options || []) opts.push(o);
   if (!opts.length) return { error: "没找到「" + p + "」对应的项目，先用 getclass 确认项目名和 cid" };
-  opts.sort((a, b) => (a.price || 0) - (b.price || 0));
+  // 最便宜的那批往往是「题库采集/收录」这类非刷课项目，优先挑真正代刷的档位
+  const penalty = (o) => (/采集|收录|题库|查题|录题|脚本/.test(String(o.name || "")) ? 1 : 0);
+  opts.sort((a, b) => penalty(a) - penalty(b) || (a.price || 0) - (b.price || 0));
   return { cid: String(opts[0].cid), name: opts[0].name, price: opts[0].price };
 }
 
