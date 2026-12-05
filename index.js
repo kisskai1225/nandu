@@ -977,13 +977,39 @@ function resolveCourseName(account, kcname) {
   return raw;
 }
 
-async function toolCourses(args, env) {
-  const platform = Number(args.platform) || args.platform;
+async function resolvePlatformCid(env, cfg, platform) {
+  const p = String(platform || "").trim();
+  if (!p) return { error: "缺少项目 cid（platform），先用 getclass 查项目" };
+  if (/^\d+$/.test(p)) return { cid: p };
+  // 模型经常把「学习通」这种平台名当 cid 传，平台会回「平台不存在」，再被误读成账号密码错误。
+  // 这里兜底：按名字查一次项目，挑同类型里最便宜的一个 cid。
+  const r = await nanduCall("getclass", {}, cfg, env);
+  if (!r.ok || !r.body || !Array.isArray(r.body.data)) {
+    return { error: "取项目列表失败：" + (r.error || (r.body && r.body.msg) || "未知原因") };
+  }
+  const slim = condenseClasses(r.body, p, false);
+  const opts = [];
+  for (const g of (slim && slim.groups) || []) for (const o of g.options || []) opts.push(o);
+  if (!opts.length) return { error: "没找到「" + p + "」对应的项目，先用 getclass 确认项目名和 cid" };
+  opts.sort((a, b) => (a.price || 0) - (b.price || 0));
+  return { cid: String(opts[0].cid), name: opts[0].name, price: opts[0].price };
+}
+
+async function toolCourses(args, env, cfg) {
+  let platform = String(args.platform || "").trim();
   const account = String(args.account || "").trim();
   const password = String(args.password || "");
   if (!platform) return { ok: false, error: "缺少项目 cid（platform），先用 getclass 查项目" };
+  let autoPicked = null;
+  if (!/^\d+$/.test(platform)) {
+    const rp = await resolvePlatformCid(env, cfg, platform);
+    if (rp.error) return { ok: false, error: rp.error, hint: "先用 getclass 查项目拿 cid，再查课程" };
+    autoPicked = rp;
+    platform = rp.cid;
+  }
+  const platformNum = Number(platform) || platform;
   if (!account || !password) return { ok: false, error: "查课程需要平台账号和密码" };
-  const qp = { platform, school: String(args.school || ""), account, password };
+  const qp = { platform: platformNum, school: String(args.school || ""), account, password };
   let r = await bizCall(env, "/business/order/query-course", qp, args.pt_token);
   if (!r.ok && password.endsWith(".")) {
     const alt = await bizCall(env, "/business/order/query-course", { ...qp, password: password.slice(0, -1) }, args.pt_token);
@@ -993,12 +1019,16 @@ async function toolCourses(args, env) {
   const arr = Array.isArray(d) ? d : d && Array.isArray(d.courses) ? d.courses : [];
   if (!r.ok || !arr.length) {
     const msg = (r.body && r.body.msg) || r.error || "查不到课程";
-    return { ok: false, error: msg, hint: "可能是账号密码不对、验证码过期、账号冻结，或这个项目不支持查课" };
+    let hint = "可能是账号密码不对、验证码过期、账号冻结，或这个项目不支持查课";
+    if (/平台不存在|cid/i.test(msg)) hint = "这不是账号密码问题：填的 platform 不是有效 cid。先用 getclass 查项目，拿 options[].cid 再查课程";
+    return { ok: false, error: msg, hint };
   }
   rememberCourses(account, arr);
   return {
     ok: true,
     total: arr.length,
+    platform_used: platformNum,
+    platform_note: autoPicked ? "参数里给的是「" + String(args.platform || "") + "」，已自动解析为 cid " + autoPicked.cid + "（" + (autoPicked.name || "") + "）" : undefined,
     note: "这些是课程。下单时 kcname 必须原样抄这里的 name（全名），不能填简称，classid 仍用项目的 cid。",
     courses: arr.map((c) => ({ id: String(c.id), name: String(c.name || ""), ordered: !!c.ordered })),
   };
@@ -1098,7 +1128,7 @@ async function chatLoop(cfg, env, messages, ctx) {
 
       let res;
       if (name === "courses") {
-        const out = await toolCourses(args, env);
+        const out = await toolCourses(args, env, cfg);
         res = { ok: out.ok, body: out, error: out.error };
       } else if (name === "getclass" && CLASS_CACHE.data && Date.now() - CLASS_CACHE.at < CLASS_CACHE_MS) {
         res = { ok: true, http: 200, cached: true, body: { msg: "获取成功", code: "1", data: CLASS_CACHE.data } };
