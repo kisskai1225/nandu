@@ -382,12 +382,13 @@ function orderLine(o) {
 function orderRow(o) {
   const kn = String(o.kcname || "").trim();
   const pn = String(o.ptname || "").trim();
+  const acct = String(o.user || "").trim();
   const row = {
     id: String(o.id || o.yid || ""),
     课程: !kn || (pn && kn === pn) ? "未指定课程" : kn,
     状态: String(o.status || ""),
     进度: fmtPct(o.progress),
-    账号: String(o.user || ""),
+    账号: /^user$/i.test(acct) ? "" : acct,
     项目: pn,
     下单: String(o.createTime || ""),
   };
@@ -509,8 +510,11 @@ function condenseOrders(body, opts) {
 
   let note;
   if (scope === "range") {
-    note = "这是全部账号 " + from + " 到 " + to + " 的订单，共 " + list.length + " 单，分布在 " + by_day.length + " 天（by_day 是每天的汇总，已按日期倒序）。"
-      + "先说一句区间汇总「" + from + " 到 " + to + " 共 N 单：进行中 X、已完成 Y…」，再按日期说每天几单；用户要明细时逐条照抄 line 的原文，一行一条、前面加「· 」，最多 8 条，多的只说「还有 N 单」。别把不同日期的单混在一起说成今天下的。";
+    const shownMax = 6;
+    const tail = list.length > shownMax ? "，最后补一句「还有 " + (list.length - shownMax) + " 单」" : "";
+    note = "这是全部账号 " + from + " 到 " + to + " 的订单，共 " + list.length + " 单，分布在 " + by_day.length + " 天（by_day 是每天的汇总，已按日期倒序，照着说哪天几单）。"
+      + "先说一句区间汇总「" + from + " 到 " + to + " 共 " + list.length + " 单：进行中 X、已完成 Y…」，再按日期说每天几单；用户要明细时照抄 line 的原文，一行一条、前面加「· 」，最多 " + shownMax + " 条" + tail + "。"
+      + "剩余单数只能是 total 减去你实际列出的条数，别写别的数字。别把不同日期的单混在一起说成今天下的。";
   } else if (scope === "today" || scope === "day") {
     note = "这是全部账号 " + wantDate + " 的订单。先说一句汇总（" + wantDate + " 共 N 单：进行中 X、排队 Y、待处理 Z），用户问「几个号」时补一句 by_account 的账号数与单数。然后逐条输出 line 的原文，一行一条、前面加「· 」，一个字都不要改。最多列 6 条，多的只说「还有 N 单」。";
   } else {
