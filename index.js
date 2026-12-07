@@ -505,6 +505,8 @@ function condenseOrders(body, opts) {
     by_day = Object.values(dm).map((x) => ({
       日期: x.日期,
       单数: x.单数,
+      已完成: x.已完成,
+      未完成: x.未完成,
       状态: Object.keys(x.状态).map((k) => (x.状态[k] > 1 ? k + "×" + x.状态[k] : k)).join("、"),
     })).sort((a, b) => b.日期.localeCompare(a.日期));
   }
