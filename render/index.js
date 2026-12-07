@@ -502,7 +502,7 @@ function condenseOrders(body, opts) {
     })).sort((a, b) => b.日期.localeCompare(a.日期));
   }
 
-  let orders = sorted.slice(0, 12).map(orderRow);
+  let orders = sorted.slice(0, 30).map(orderRow);
   /* 附一份拼好的 line 给模型照抄；结构化字段保留给前端渲染卡片 */
   if (byDay) {
     orders = orders.map((o) => ({ ...o, line: orderLine(o) }));
@@ -1222,10 +1222,15 @@ async function chatLoop(cfg, env, messages, ctx) {
         if (slim) payload = { ok: true, ...slim };
       }
 
+      /* 订单卡片要给前端渲染/导出，保留最多 30 条；喂给模型的只留 8 条，别把上下文吃光 */
+      let forModel = payload;
+      if ((name === "chadan" || name === "plchadan") && payload && Array.isArray(payload.orders)) {
+        forModel = { ...payload, orders: payload.orders.slice(0, 8) };
+      }
       messages.push({
         role: "tool",
         tool_call_id: call.id,
-        content: JSON.stringify(payload).slice(0, 28000),
+        content: JSON.stringify(forModel).slice(0, 28000),
       });
       trace.push({
         name,
