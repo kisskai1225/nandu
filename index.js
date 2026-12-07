@@ -1209,7 +1209,7 @@ async function chatLoop(cfg, env, messages, ctx) {
 
       let payload = res;
       if ((name === "chadan" || name === "plchadan") && res.ok && res.body) {
-        const slim = condenseOrders(res.body, { scope: res.orderScope || "", date: args.date });
+        const slim = condenseOrders(res.body, { scope: res.orderScope || "", date: args.date, from: args.from, to: args.to });
         payload = { ok: true, ...slim };
       }
       if (name === "getclass" && res.ok && res.body) {
